@@ -1,7 +1,7 @@
 import { withWebDeadline } from '../../agent/retrievalBudget.js';
 import { generateTaskBrief } from './taskBrief.js';
 import { reviewDocument } from './contentReview.js';
-import { decisionGuide, DECISION_DOCUMENT, DEFAULT_DECISION_WORDS } from './manuscriptChecks.js';
+import { decisionGuide, DECISION_DOCUMENT, DEFAULT_DECISION_WORDS, manuscriptIssues } from './manuscriptChecks.js';
 import { reviseDocument } from './targetedRevision.js';
 import { boundedText, LIMITS, workflowError } from './workflowSchema.js';
 import { documentDepth, WRITING_RULES } from './workflowPolicy.js';
@@ -28,6 +28,8 @@ function newState(input, execution) {
     folder: `文档流程/${id}`,
     sessionId: execution.sessionId ?? null,
     phase: 'new',
+    // 只出草稿（2026-11-30 用户：没定稿的先在对话里看、改，确定后再生成 Word）：不做模型审查和复核，只跑程序检查
+    draftOnly: input.draftOnly === true,
     calls: 0,
     revisionAttempts: 0,
     timings: [],
@@ -105,7 +107,8 @@ export function createDocumentWorkflow(app) {
         state.phase = 'drafted';
         await save();
       }
-      if (state.depth === 'expert') await inspectAndRevise(state, ask, save, execution);
+      if (state.draftOnly) await checkDraft(state, ask, save, execution);
+      else if (state.depth === 'expert') await inspectAndRevise(state, ask, save, execution);
       state.phase = 'completed';
       await save();
       return { ...resultSummary(state), draft: state.draft };
@@ -290,6 +293,29 @@ async function draftDocument(state, ask, execution) {
     { timeoutMs: 240000 }
   );
   return boundedText(text.replace(/^```(?:markdown|md)?\s*\n/i, '').replace(/\n```\s*$/, ''), LIMITS.draft, '正文', true);
+}
+
+/**
+ * 草稿阶段的检查：只跑程序检查（过程话、编造前提、口号、标题写成句子、缺预算工期……），
+ * 有必须改的就定点修一次，不再调用模型审查和复核——一份方案原来要七八分钟，大半花在审查和复核上（2026-11-30）
+ */
+async function checkDraft(state, ask, save, execution) {
+  const toReview = () => {
+    const issues = manuscriptIssues(state.input.task, state.draft).map((issue, index) => ({ id: `CHECK-${index + 1}`, ...issue }));
+    return { coverage: [], issues, outcome: issues.some((issue) => issue.severity === 'must_fix') ? 'needs_revision' : 'program_checked' };
+  };
+  state.review = toReview();
+  if (state.review.outcome === 'needs_revision' && state.revisionAttempts < 1) {
+    execution.progress?.('按成稿检查修改草稿…');
+    state.revisionAttempts++;
+    await save();
+    const report = {};
+    state.draft = await reviseDocument(state.input, state.plan, state.draft, state.review, ask, report);
+    state.revisionSkipped = report.skipped || 0;
+    state.review = toReview();
+  }
+  state.business = state.review.outcome === 'needs_revision' ? 'needs_revision' : 'draft_checked';
+  await save();
 }
 
 async function inspectAndRevise(state, ask, save, execution) {

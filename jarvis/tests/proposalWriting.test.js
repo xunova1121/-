@@ -215,3 +215,18 @@ describe('话要说完整、不编前提（2026-11-30 用户：一句话都说�
     expect(splitStructureItem('只有标题')).toEqual({ heading: '只有标题', points: [] });
   });
 });
+
+describe('方案按常规章节写，标题用名称不用结论句（2026-11-30 用户：别拿结论做目录，正常按章节写）', async () => {
+  const m = await import('../src/app/doc/manuscriptChecks.js');
+  const { roleGuide } = await import('../src/app/doc/writingRoles.js');
+  it('写作规范、角色、文种结构都是常规章节名', () => {
+    expect(METHOD).toMatch(/项目概述、项目背景、建设目标/);
+    expect(METHOD).toMatch(/不写成结论句/);
+    expect(roleGuide('proposal')).toMatch(/二、项目背景[\s\S]*三、建设目标[\s\S]*七、投资估算/);
+  });
+  it('方案里标题写成带逗号的句子、超长句子要改；常规名称和附录不报', () => {
+    const md = '# 方案\n\n## 一、项目背景\n\n## 先建可信观察再谈推荐，顺序颠倒的项目最后都在返工\n\n### 闸门顺序固定，默认拒绝\n\n### 5.1 总体架构\n\n## 附录A 工程细节（供开发与验收使用，正文不展开）';
+    expect(m.sentenceHeadings('股票交易平台建设方案', md)).toEqual(['先建可信观察再谈推荐，顺序颠倒的项目最后都在返工', '闸门顺序固定，默认拒绝']);
+    expect(m.sentenceHeadings('写一封感谢信', md)).toEqual([]);
+  });
+});

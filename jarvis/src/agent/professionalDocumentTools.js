@@ -11,6 +11,27 @@ import { ALL_STYLE_IDS } from './pptStyles.js';
 import { DECISION_DOCUMENT } from '../app/doc/manuscriptChecks.js';
 import { SHEET_STYLE_IDS } from './spreadsheetDesign.js';
 
+/** 方案、报告这类要讨论的长文：先出草稿（2026-11-30 用户：没定稿的先在对话框沟通修改，确定后再生成 Word） */
+export const DRAFT_FIRST = /方案|报告|建议书|可行性|立项|规划|计划书|白皮书|标书|申报/;
+/** 用户明说要文件 */
+export const DIRECT_FILE = /直接(?:出|生成|给我|做成)|定稿|生成\s*(?:word|docx|pdf|文件)|出\s*(?:word|docx|pdf)|(?:做|导出)成\s*(?:word|docx|pdf)/i;
+
+/** 草稿存成 Markdown，回给模型：提纲、概述、路径和下一步怎么做 */
+async function saveDraft(args, result) {
+  const base = String(args.path).split('/').pop().replace(/\.[^.]+$/, '') || '方案';
+  const target = `草稿/${base}.md`;
+  const saved = await ws.write(target, result.draft);
+  const outline = [...String(result.draft).matchAll(/^(#{1,3})\s+(.+)$/gm)].map((m) => `${'  '.repeat(Math.max(0, m[1].length - 2))}${m[2].trim()}`).slice(0, 40);
+  const summary = String(result.draft).replace(/^#.*$/gm, '').match(/(?:^>.*\n?)+/m)?.[0]?.replace(/^>\s?/gm, '').trim() || String(result.draft).replace(/^#.*$/gm, '').trim().slice(0, 400);
+  const left = result.unresolved ? `；程序检查还有 ${result.unresolved} 项没改完` : '';
+  return [
+    `草稿已写好，存为 ${saved.path}（${String(result.draft).replace(/\s/g, '').length} 字），还没有生成 Word${left}。`,
+    `概述：${summary.slice(0, 500)}`,
+    `提纲：\n${outline.join('\n')}`,
+    '下一步：把概述和提纲展示给用户，问哪里要改；全文让用户点开草稿文件看。用户提修改意见时用 edit_file 改这份草稿的对应段落（不要整篇重写）；用户说定稿或要 Word 时，再调用 write_professional_document，传 stage=final、draft_path=这份草稿、path=要的 Word 路径。'
+  ].join('\n\n');
+}
+
 async function readMaterials(args, execution) {
   const parts = [args.material || ''];
   const paths = args.material_files || [];
@@ -49,7 +70,13 @@ const properties = {
     description: '写作角色：presales 给客户汇报的售前方案、proposal 给决策层拍板的建设方案 / 可行性 / 立项、solution 给技术负责人的技术方案、legal 合同法务、implementation 实施方案、pm 项目管理、internal 内部分析评审；auto 按原话自动认'
   },
   research: { type: 'boolean', description: '允许写作前联网调研，默认true；用户禁止联网或仅按所给材料时必须false' },
-  state_file: str('文档流程目录内的恢复文件；恢复原任务，不用新要求覆盖旧底稿')
+  state_file: str('文档流程目录内的恢复文件；恢复原任务，不用新要求覆盖旧底稿'),
+  stage: {
+    type: 'string',
+    enum: ['auto', 'draft', 'final'],
+    description: 'draft：先写正文草稿存成 Markdown（草稿/xxx.md），把提纲和概述给用户看、按意见改，不生成 Word；final：用户确认定稿后传 draft_path，直接把草稿排版成 Word/PDF，不再调用模型。auto（默认）：方案、报告类 Word/PDF 先出草稿，用户说“直接出 Word / 定稿 / 生成 Word”时直接生成'
+  },
+  draft_path: str('定稿时传：已确认的草稿 Markdown 路径（stage=final 时用）')
 };
 
 export function createProfessionalDocumentTools(ctx) {
@@ -61,8 +88,49 @@ export function createProfessionalDocumentTools(ctx) {
     documentResearch: research?.research,
     documentResearchContext: research?.context
   });
+  /** 定稿：把用户确认过（可能改过）的草稿直接排版成文件，不再调用模型 */
+  const finalize = async (args, execution) => {
+    const source = ws.normalize(args.draft_path);
+    const content = await ws.readText(source).catch(() => null);
+    if (!content?.trim()) throw workflowError(`找不到草稿：${source}`, 'DOCUMENT_INPUT');
+    const format = args.format && args.format !== 'md' ? args.format : 'docx';
+    const task = String(args.task || execution.requestText || '');
+    const decision = DECISION_DOCUMENT.test(task) || DECISION_DOCUMENT.test(content.slice(0, 200));
+    const generator = createDocumentGenerateTool({ ...ctx, documentMemoOwner: ctx });
+    const generated = await generator.run(
+      {
+        format,
+        path: args.path || source.replace(/^草稿\//, '').replace(/\.md$/i, `.${format}`),
+        title: args.title,
+        content,
+        requirements: task,
+        template: args.template,
+        template_id: args.template_id,
+        theme: args.theme,
+        cover: args.cover ?? (decision && ['docx', 'pdf'].includes(format) ? true : undefined),
+        toc: args.toc ?? (decision && ['docx', 'pdf'].includes(format) ? 'auto' : 'no')
+      },
+      { ...execution, requestText: task.split(/^#{1,6}\s/m)[0] }
+    );
+    return `${generated}\n按已确认的草稿 ${source} 直接排版，没有再调用模型改写正文。`;
+  };
+
+  /** 这次要先出草稿还是直接出文件 */
+  const stageOf = (args, taskText, execution) => {
+    if (args.stage === 'draft' || args.stage === 'final') return args.stage;
+    if (args.draft_path) return 'final';
+    const current = String(execution.requestText || execution.rawRequestText || '');
+    const format = args.format || 'docx';
+    if (!['docx', 'pdf'].includes(format) || !DRAFT_FIRST.test(taskText)) return 'final';
+    // 指定了 Word 模板、恢复已有流程：就是要出正式文件
+    if ((args.template && args.template !== 'none') || args.template_id || args.state_file) return 'final';
+    return DIRECT_FILE.test(current) || DIRECT_FILE.test(taskText) ? 'final' : 'draft';
+  };
+
   const execute = async (args, execution, prepareOnly) => {
     const taskText = preserveUserRequest(preserveUserRequest(args.task, execution.rawRequestText), execution.requestText);
+    const stage = prepareOnly ? 'prepare' : stageOf(args, taskText, execution);
+    if (stage === 'final' && args.draft_path) return finalize(args, execution);
     const input = args.state_file ? { state_file: args.state_file } : { ...args, task: taskText, material: await readMaterials(args, execution) };
     if (prepareOnly) {
       const prepared = await workflow.prepare(input, execution);
@@ -70,6 +138,7 @@ export function createProfessionalDocumentTools(ctx) {
     }
     if (!args.path) throw workflowError('缺少交付路径', 'DOCUMENT_INPUT');
     ws.normalize(args.path);
+    if (stage === 'draft' && !args.state_file) input.draftOnly = true;
     const prior = await runs(input, args, execution);
     let result;
     try {
@@ -79,6 +148,7 @@ export function createProfessionalDocumentTools(ctx) {
       prior?.remember(error.stateFile);
       throw error;
     }
+    if (stage === 'draft' && !args.state_file) return saveDraft(args, result);
     const contentCheck = {
       business: result.business,
       reviewMode: result.reviewMode,
@@ -155,7 +225,7 @@ export function createProfessionalDocumentTools(ctx) {
     {
       name: 'write_professional_document',
       description:
-        '重要方案、研究报告、决策PPT和复杂Excel首选。先底稿和业务推演，再起草、审查、最多修订一次并复核，生成真实文件。保留初稿/问题/终稿及恢复文件；同轮同要求重复调用自动恢复已有流程；失败优先用state_file继续，不新建整篇。短文simple只起草，不声称完整审查。',
+        '重要方案、研究报告、决策PPT和复杂Excel首选。方案、报告类 Word/PDF 默认先出草稿（stage=draft：底稿推演、起草、程序检查，存成 草稿/xxx.md，不生成 Word），把提纲和概述给用户看、按意见改；用户说定稿或要 Word 时再调一次（stage=final、draft_path），直接排版成文件。用户一开始就说直接出 Word 时，先底稿和业务推演，再起草、审查、最多修订一次并复核，生成真实文件。保留初稿/问题/终稿及恢复文件；同轮同要求重复调用自动恢复已有流程；失败优先用state_file继续，不新建整篇。短文simple只起草，不声称完整审查。',
       input_schema: S(properties, ['path']),
       run: (args, execution = {}) => execute(args, execution, false)
     }

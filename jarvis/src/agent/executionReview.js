@@ -40,6 +40,7 @@ export function createExecutionReview(goal = '', { visual = false } = {}) {
   let version = 0;
   let repositoryChanged = false;
   let sequence = 0;
+  let draftPending = false; // 这一轮只交了待确认的方案草稿
   let answerIssues = [];
   let numberDecisions = [];
   let sourceIssue = '';
@@ -79,6 +80,8 @@ export function createExecutionReview(goal = '', { visual = false } = {}) {
   };
   const record = ({ name: toolName, args = {}, ok, validation, output = '', code = '' }) => {
     sourceEvidence.record(toolName, ok, output);
+    // 方案先出草稿等用户确认（write_professional_document stage=draft）：这一轮不算“要的 Word 没交付”，不逼模型马上补出 Word（2026-11-30）
+    if (ok && toolName === 'write_professional_document') draftPending = /^草稿已写好/.test(String(output));
     // 数字定案结果：交付前核对回答只用主数字（最多保留 12 组）
     if (ok && toolName === 'reconcile_numbers') { try { numberDecisions = [...numberDecisions, ...(JSON.parse(output).decisions || [])].slice(-12); } catch { /* 回执不是 JSON 时不记 */ } }
     let dataRetrieved;
@@ -246,7 +249,7 @@ export function createExecutionReview(goal = '', { visual = false } = {}) {
     return {
       media,
       sourceLedger: sourceEvidence.list(),
-      pendingFormats: taskContract(request).formats.filter(
+      pendingFormats: draftPending ? [] : taskContract(request).formats.filter(
         (format) => media?.kind === 'poster'
           ? !media.outputs?.some(item => item.format === format && item.readback === 'passed' && item.structure === 'passed')
           : ![...artifacts.values()].some((item) => item.format === format && item.readback === 'passed' && !item.errors)
