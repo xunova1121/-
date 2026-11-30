@@ -23,11 +23,13 @@ async function saveDraft(args, result) {
   const saved = await ws.write(target, result.draft);
   const outline = [...String(result.draft).matchAll(/^(#{1,3})\s+(.+)$/gm)].map((m) => `${'  '.repeat(Math.max(0, m[1].length - 2))}${m[2].trim()}`).slice(0, 40);
   const summary = String(result.draft).replace(/^#.*$/gm, '').match(/(?:^>.*\n?)+/m)?.[0]?.replace(/^>\s?/gm, '').trim() || String(result.draft).replace(/^#.*$/gm, '').trim().slice(0, 400);
-  const left = result.unresolved ? `；程序检查还有 ${result.unresolved} 项没改完` : '';
+  const found = (result.issues || []).filter((item) => item.severity === 'must_fix').slice(0, 6);
+  const left = found.length ? `；程序检查发现 ${result.unresolved} 处要改，见下方` : '';
   return [
     `草稿已写好，存为 ${saved.path}（${String(result.draft).replace(/\s/g, '').length} 字），还没有生成 Word${left}。`,
     `概述：${summary.slice(0, 500)}`,
     `提纲：\n${outline.join('\n')}`,
+    ...(found.length ? [`程序检查要改的地方（先用 edit_file 在草稿里改好，再给用户看）：\n${found.map((item, i) => `${i + 1}. ${item.problem || item.issue || item.title || ''}${item.fix ? `——${item.fix}` : ''}`).join('\n')}`] : []),
     '下一步：把概述和提纲展示给用户，问哪里要改；全文让用户点开草稿文件看。用户提修改意见时用 edit_file 改这份草稿的对应段落（不要整篇重写）；用户说定稿或要 Word 时，再调用 write_professional_document，传 stage=final、draft_path=这份草稿、path=要的 Word 路径。'
   ].join('\n\n');
 }
@@ -124,7 +126,8 @@ export function createProfessionalDocumentTools(ctx) {
     if (!['docx', 'pdf'].includes(format) || !DRAFT_FIRST.test(taskText)) return 'final';
     // 指定了 Word 模板、恢复已有流程：就是要出正式文件
     if ((args.template && args.template !== 'none') || args.template_id || args.state_file) return 'final';
-    return DIRECT_FILE.test(current) || DIRECT_FILE.test(taskText) ? 'final' : 'draft';
+    // 只看用户本人这句话：模型转述的 task 里常带“生成 Word”，不能当成用户要直接出文件（2026-12-01）
+    return DIRECT_FILE.test(String(execution.rawRequestText || current)) ? 'final' : 'draft';
   };
 
   const execute = async (args, execution, prepareOnly) => {

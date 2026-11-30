@@ -111,7 +111,7 @@ export function createDocumentWorkflow(app) {
       else if (state.depth === 'expert') await inspectAndRevise(state, ask, save, execution);
       state.phase = 'completed';
       await save();
-      return { ...resultSummary(state), draft: state.draft };
+      return { ...resultSummary(state), draft: state.draft, issues: state.draftOnly ? state.review?.issues || [] : undefined };
     } catch (error) {
       // 不把停止、预算、模型故障改写成通过；上一成功阶段仍可按文件恢复。
       error.stateFile = state.stateFile;
@@ -304,16 +304,8 @@ async function checkDraft(state, ask, save, execution) {
     const issues = manuscriptIssues(state.input.task, state.draft).map((issue, index) => ({ id: `CHECK-${index + 1}`, ...issue }));
     return { coverage: [], issues, outcome: issues.some((issue) => issue.severity === 'must_fix') ? 'needs_revision' : 'program_checked' };
   };
+  // 草稿要给用户看、按意见再改，这里不再让模型整篇修一遍（2026-12-01 用户：11 分钟还没好）；问题列进回执
   state.review = toReview();
-  if (state.review.outcome === 'needs_revision' && state.revisionAttempts < 1) {
-    execution.progress?.('按成稿检查修改草稿…');
-    state.revisionAttempts++;
-    await save();
-    const report = {};
-    state.draft = await reviseDocument(state.input, state.plan, state.draft, state.review, ask, report);
-    state.revisionSkipped = report.skipped || 0;
-    state.review = toReview();
-  }
   state.business = state.review.outcome === 'needs_revision' ? 'needs_revision' : 'draft_checked';
   await save();
 }
