@@ -1,6 +1,7 @@
 import { posterArtifactId } from '../../shared/posterArtifactPath.js';
 
-export const PROCESS_FILE = /(?:^|\/)(?:文档检查|\.workflows|\.checkpoints|检查记录)\//i;
+// 文档流程/：写方案的阶段进度（state-*.json），2026-11-30 用户截图一份方案带出二十多个 json，当成果列出来
+export const PROCESS_FILE = /(?:^|\/)(?:文档检查|文档流程|\.workflows|\.checkpoints|检查记录)\//i;
 
 export function publicTaskResultPath(path) {
   return (

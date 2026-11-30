@@ -8,6 +8,7 @@ import { boundedText, LIMITS, workflowError } from '../app/doc/workflowSchema.js
 import { createDocumentResearch } from './documentResearch.js';
 import { preserveUserRequest } from '../app/doc/workflowPolicy.js';
 import { ALL_STYLE_IDS } from './pptStyles.js';
+import { DECISION_DOCUMENT } from '../app/doc/manuscriptChecks.js';
 import { SHEET_STYLE_IDS } from './spreadsheetDesign.js';
 
 async function readMaterials(args, execution) {
@@ -123,7 +124,8 @@ export function createProfessionalDocumentTools(ctx) {
           theme: args.theme,
           style: args.style || savedState.input.style,
           sheet_style: args.sheet_style || savedState.input.sheetStyle,
-          cover: args.cover,
+          // 方案、立项类 Word / PDF 默认加封面（用户明确不要时 cover=false）
+          cover: args.cover ?? (DECISION_DOCUMENT.test(savedState.input.task) && ['docx', 'pdf'].includes(savedState.input.format) ? true : undefined),
           toc: args.toc || 'no'
         },
         { ...execution, requestText: formattingTask }

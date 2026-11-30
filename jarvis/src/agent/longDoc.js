@@ -14,6 +14,7 @@ import { WRITING_JUDGMENT } from '../app/doc/writingJudgment.js';
  */
 import { parseJson } from './research.js';
 import { throwControl } from '../core/networkRequest.js';
+import { manuscriptIssues } from '../app/doc/manuscriptChecks.js';
 
 const clip = (s, n) => (String(s).length > n ? `${String(s).slice(0, n)}…` : String(s));
 const SUMMARY_MARK = '<<<本节摘要>>>';
@@ -67,13 +68,14 @@ export function relevantMaterial(text, query, limit = MAT_LIMIT) {
  * @param {Array<{ heading: string, points?: string[], words?: number }>} [o.outline]  已确认的大纲（跳过第 1 步）
  * @param {boolean} [o.outlineOnly]  只出大纲
  * @param {boolean} [o.review]  做读者测试（默认做）
+ * @param {boolean} [o.checks]  成稿检查后改一轮（默认做；专业文档流程自己审查，传 false）
  * @param {(p: { system: string, prompt: string, signal?: AbortSignal }) => Promise<string>} o.llm
  * @param {(p: { system: string, prompt: string, signal?: AbortSignal }) => Promise<string>} [o.readerLlm]  读者用的模型（默认同 llm）
  * @param {(text: string) => void} [o.onProgress]
  * @param {AbortSignal} [o.signal]
  * @returns {Promise<{ title: string, outline: object[], markdown?: string, edits?: number, review?: { issues: object[], revised: string[] } }>}
  */
-export async function writeLongDocument({ task, title = '', material = '', words = 0, outline = null, outlineOnly = false, review = true, llm, readerLlm = null, onProgress, signal }) {
+export async function writeLongDocument({ task, title = '', material = '', words = 0, outline = null, outlineOnly = false, review = true, checks: runChecks = true, llm, readerLlm = null, onProgress, signal }) {
   if (!llm) throw new Error('长文档分节写作需要配置大模型（内置演示不支持）。可以直接用 create_document 一次写完');
   const say = (t) => onProgress?.(t);
   // 材料长时：列大纲给开头一段加材料里的标题结构；逐节写时给和这一节最相关的段落（见 relevantMaterial）
@@ -177,7 +179,30 @@ export async function writeLongDocument({ task, title = '', material = '', words
       rev.revised = [...touched];
     }
   }
-  return { title: plan.title, outline: plan.sections, markdown: `# ${plan.title}\n\n${body}\n`, edits, review: rev };
+  // ---------- 5. 程序检查（过程话、“落点”标题、悬空引用、重复、方案缺钱/时间/人/风险/止损）：有问题再改一轮，只按原文片段替换
+  // 专业文档流程（documentWorkflow）自己有审查和定点修订，那边传 checks:false，不在这里重复改
+  const checks = runChecks ? manuscriptIssues(task, `# ${plan.title}\n\n${body}`) : [];
+  if (checks.length) {
+    say('按成稿检查修改：' + checks.map((c) => c.problem.slice(0, 20)).join('；'));
+    try {
+      const result = parseJson(await llm({
+        signal,
+        system: '你是严谨的编辑。只按给出的问题修改，不补造事实，不编数字。只输出 JSON。',
+        prompt: `《${plan.title}》成稿检查发现这些问题：\n${checks.map((c, k) => `${k + 1}. ${c.problem}（位置：${c.location}）——${c.fix}`).join('\n')}\n给出原文片段的替换（缺内容的，替换某段结尾、在后面补上），最多16条。输出JSON：{"edits":[{"find":"原文中唯一的片段，至少8字","replace":"改成"}]}\n${clip(body, 60000)}`
+      }));
+      for (const change of (Array.isArray(result?.edits) ? result.edits : []).slice(0, 16)) {
+        const find = String(change?.find || '');
+        if (find.length < 8 || typeof change.replace !== 'string' || body.indexOf(find) < 0 || body.indexOf(find) !== body.lastIndexOf(find)) continue;
+        const fixed = body.replace(find, change.replace);
+        if (fixed.length < body.length * 0.5) continue;
+        body = fixed;
+        edits++;
+      }
+    } catch (error) {
+      throwControl(error, signal);
+    }
+  }
+  return { title: plan.title, outline: plan.sections, markdown: `# ${plan.title}\n\n${body}\n`, edits, review: rev, checks: manuscriptIssues(task, `# ${plan.title}\n\n${body}`) };
 }
 
 async function writeSection({ i, s, plan, outlineText, done, task, mat, llm, signal }) {
@@ -195,6 +220,7 @@ ${prev}
 ${mat}
 
 现在只写第 ${i + 1} 节「${s.heading}」${s.words ? `，约 ${s.words} 字` : ''}。要点：${s.points.join('；') || '按大纲'}。
+引用其他章节只用上面完整大纲里的序号和名称，不引用大纲里没有的章节；不提写作或讨论过程；别的节已经展开的例子这里一句带过。
 格式：第一行是“## ${s.heading}”；节内小标题用 ###、####；数据对比和计划安排用 Markdown 表格；并列要点用列表。
 ${METHOD}
 

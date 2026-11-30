@@ -51,7 +51,7 @@ try {
     await page.evaluate(() => { document.querySelector('#app-splash')?.remove(); window.__jarvis.agents.openSquare(); });
     await page.waitForFunction(() => document.querySelector('.wy-agent-favorite') || document.querySelector('.wy-agents-empty'));
     await page.screenshot({ path: `${out}/square-${width}.png` });
-    check(`${width} 跨域加载9个智能体，不出现Failed to fetch`, await page.locator('.wy-agent-card[data-agent]').count() === 9 && await page.locator('.wy-agents-empty').count() === 0);
+    check(`${width} 跨域加载10个智能体，不出现Failed to fetch`, await page.locator('.wy-agent-card[data-agent]').count() === 10 && await page.locator('.wy-agents-empty').count() === 0);
     const favorite = page.locator('.wy-agent-card-shell').filter({ has: page.locator('[data-agent="ppt-maker"]') }).locator('.wy-agent-favorite');
     await favorite.click(); await page.waitForFunction(() => document.querySelector('[aria-label="收藏PPT 制作"]')?.getAttribute('aria-pressed') === 'true');
     check(`${width} 收藏经跨域PATCH写到本人服务器`, (await client.studio.preferences()).favorites.includes('ppt-maker'));

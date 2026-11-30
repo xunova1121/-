@@ -1,6 +1,7 @@
 import { withWebDeadline } from '../../agent/retrievalBudget.js';
 import { generateTaskBrief } from './taskBrief.js';
 import { reviewDocument } from './contentReview.js';
+import { decisionGuide, DECISION_DOCUMENT, DEFAULT_DECISION_WORDS } from './manuscriptChecks.js';
 import { reviseDocument } from './targetedRevision.js';
 import { boundedText, LIMITS, workflowError } from './workflowSchema.js';
 import { documentDepth, WRITING_RULES } from './workflowPolicy.js';
@@ -173,15 +174,19 @@ function sectionOutline(state) {
 
 async function draftBySections(state, outline, ask, execution) {
   execution.progress?.(`按推演出的 ${outline.length} 个章节分头起草（同时写 3 节）…`);
-  const task = `${state.input.task}\n\n任务底稿与业务推演（写作依据，不要原样抄进正文）：${JSON.stringify(state.plan)}\n\n${WRITING_RULES}每节写深写透，先给明确建议，再用流程、数据和可验证场景支撑。${roleGuide(state.input.role)}`;
+  const budget = documentWordBudget(state.input.task).target;
+  // 方案类没指定字数：按 1.2 万字分给各节（原来不设上限，十节各自写满，一份写到 4 万字）
+  const words = budget || (DECISION_DOCUMENT.test(state.input.task) ? DEFAULT_DECISION_WORDS : 0);
+  const task = `${state.input.task}\n\n任务底稿与业务推演（写作依据，不要原样抄进正文）：${JSON.stringify(state.plan)}\n\n${WRITING_RULES}${decisionGuide(state.input.task, { words: budget, sections: true })}每节写深写透，先给明确建议，再用流程、数据和可验证场景支撑。${roleGuide(state.input.role)}`;
   // 每节的模型调用照样计数、扣预算、可停止；单节最多 4 分钟
   const llm = ({ system, prompt }) => ask('drafting', { system, prompt }, { timeoutMs: 240000 });
   const r = await writeLongDocument({
     task,
     material: state.input.material,
     outline,
-    words: documentWordBudget(state.input.task).target,
+    words,
     review: false,
+    checks: false,
     llm,
     onProgress: (t) => execution.progress?.(t),
     signal: execution.signal
@@ -196,7 +201,7 @@ async function draftDocument(state, ask, execution) {
   const text = await ask(
     'drafting',
     {
-      system: `你是专业文档撰稿人${ROLES[state.input.role] ? `，这篇以${ROLES[state.input.role].name}的身份写` : ''}，先给明确建议，用流程和可验证场景支撑。${WRITING_RULES}${roleGuide(state.input.role)}只输出交付正文，不附底稿或内部分析。`,
+      system: `你是专业文档撰稿人${ROLES[state.input.role] ? `，这篇以${ROLES[state.input.role].name}的身份写` : ''}，先给明确建议，用流程和可验证场景支撑。${WRITING_RULES}${roleGuide(state.input.role)}${decisionGuide(state.input.task, { words: documentWordBudget(state.input.task).target })}只输出交付正文，不附底稿或内部分析。`,
       prompt: `格式：${state.input.format}，输出适合现有Office生成器的Markdown（Excel输出分工作表的Markdown表格，公式用=开头；PPT用##分页面，观点标题、每页简洁）。\n用户原始要求：${state.input.task}\n用户材料：${state.input.material}\n${state.plan ? '任务底稿与业务推演：' + JSON.stringify(state.plan) : '这是简单任务，直接完成，不扩成冗长报告。'}\n保持精简且足够深入，不增加未经要求的封面、声明或重复免责声明。`
     },
     { timeoutMs: 240000 }

@@ -3,6 +3,16 @@ import { boundedText, LIMITS, workflowError } from './workflowSchema.js';
 // 每次任务的模型调用有上限（LIMITS.calls，分节起草每节算一次）；每次状态另存，文件夹模式不依赖覆盖写。
 // 正文和完整底稿只进工作区，检查点只含引用；不存在跨任务全局缓存。
 export function createWorkflowStore(app, execution) {
+  // 新的阶段文件写好后删掉同一任务更早的（只留最新一份）：一份方案存二十多次，文件空间里堆满 state-*.json。
+  // “不能从旧检查点重复执行”只看有没有编号更大的文件，删旧的不影响；删不掉（设备文件夹模式等）就留着，不影响任务。
+  const pruneOlder = async (folder, current) => {
+    if (typeof app.documentWorkspace.removeVirtual !== 'function') return;
+    const siblings = (await app.documentWorkspace.list?.(folder).catch(() => [])) || [];
+    for (const item of siblings) {
+      const n = Number(item.path.slice(item.path.lastIndexOf('/') + 1).match(/^state-(\d+)-[^/]*\.json$/)?.[1]);
+      if (n > 0 && n < current) await app.documentWorkspace.removeVirtual(item.path, '文档流程旧进度清理').catch(() => {});
+    }
+  };
   const save = async (state) => {
     execution.signal?.throwIfAborted();
     if ((state.saves || 0) >= 40) throw workflowError('本任务阶段文件已达40份上限，请查看已保存文件', 'DOCUMENT_STORAGE_LIMIT');
@@ -15,6 +25,7 @@ export function createWorkflowStore(app, execution) {
     if (new Blob([serialized]).size > 2000000) throw workflowError('阶段记录超过2MB，请拆分任务', 'DOCUMENT_STORAGE_LIMIT');
     const result = await app.documentWorkspace.write(proposed, serialized);
     state.stateFile = result.path;
+    await pruneOlder(state.folder, state.saves);
     await execution.checkpoint?.({
       type: 'tool_end',
       id: checkpointId,

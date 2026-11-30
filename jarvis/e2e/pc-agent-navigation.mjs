@@ -43,7 +43,7 @@ try {
       check('打开后的下一帧不能抢走搜索框焦点', await page.locator('.wy-agents-search-input').evaluate(n => n === document.activeElement));
       await page.waitForFunction(() => document.querySelectorAll('.wy-agent-card[data-agent]').length === 1);
       await page.locator('.wy-agents-search-input').fill('');
-      await page.waitForFunction(() => document.querySelectorAll('.wy-agent-card[data-agent]').length === 9);
+      await page.waitForFunction(() => document.querySelectorAll('.wy-agent-card[data-agent]').length === 10);
       check('清空搜索恢复全部智能体', await page.inputValue('.wy-agents-search-input') === '');
       await page.locator('.wb-agent-square .wy-agents-back').click();
     }
@@ -51,7 +51,7 @@ try {
     await entry.click(); await page.waitForSelector('.wb-agent-square:not([hidden]) .wy-agent-card[data-agent]');
     await page.waitForFunction(() => document.querySelector('.rail [data-destination="agents"]').getAttribute('aria-current') === 'page');
     check(`${tag} 广场在主内容区，左栏仍可见`, await page.evaluate(() => document.querySelector('.wb-agent-square').getBoundingClientRect().left >= document.querySelector('.rail').getBoundingClientRect().right - 1));
-    check(`${tag} 不溢出，分类与9个智能体保留`, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.wy-agents-body').scrollWidth <= document.querySelector('.wy-agents-body').clientWidth + 1 && document.querySelectorAll('.wy-agent-card[data-agent]').length === 9));
+    check(`${tag} 不溢出，分类与10个智能体保留`, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.wy-agents-body').scrollWidth <= document.querySelector('.wy-agents-body').clientWidth + 1 && document.querySelectorAll('.wy-agent-card[data-agent]').length === 10));
     check(`${tag} 四条历史、查看更多、设置均留在窗口内`, await page.evaluate(() => {
       const recent = document.querySelector('.wb-recent').getBoundingClientRect(), foot = document.querySelector('.wb-bottom').getBoundingClientRect(), more = document.querySelector('.wb-recent-more').getBoundingClientRect();
       return [...document.querySelectorAll('.wb-chat')].every(n => { const r = n.getBoundingClientRect(); return r.top >= recent.top && r.bottom <= recent.bottom; }) && more.bottom <= recent.bottom + 1 && foot.bottom <= innerHeight && foot.top >= recent.bottom;
@@ -63,7 +63,7 @@ try {
     check(`${tag} 切换文件空间关闭广场且保留草稿`, await page.inputValue('#prompt') === '这段草稿切换页面后应保留');
     await entry.click(); await page.waitForSelector('.wb-agent-square:not([hidden]) .wy-agent-card[data-agent]');
     check(`${tag} 返回广场保留搜索条件`, await page.inputValue('.wy-agents-search-input') === '招投标');
-    await page.locator('.wy-agents-search-input').fill(''); await page.waitForFunction(() => document.querySelectorAll('.wy-agent-card[data-agent]').length === 9);
+    await page.locator('.wy-agents-search-input').fill(''); await page.waitForFunction(() => document.querySelectorAll('.wy-agent-card[data-agent]').length === 10);
     await page.locator('.wb-rail-toggle').click(); await page.waitForFunction(() => document.body.classList.contains('wb-rail-folded'));
     check(`${tag} 折叠导航仍可打开并正确铺满内容`, await entry.isVisible() && await page.locator('.wb-agent-square').evaluate(n => Math.abs(n.getBoundingClientRect().left - 76) < 1));
     await page.locator('.wb-rail-toggle').click();

@@ -1,6 +1,7 @@
 import { LIMITS, readJson, workflowError } from './workflowSchema.js';
 import { WRITING_RULES } from './workflowPolicy.js';
 import { hedgeIssue, roleReview } from './writingRoles.js';
+import { manuscriptIssues } from './manuscriptChecks.js';
 
 export function validateReview(value, plan, draft) {
   if (!value || (!Array.isArray(value.issues) && !Array.isArray(value.coverage))) throw workflowError('内容审查格式无效', 'DOCUMENT_RESPONSE');
@@ -49,6 +50,11 @@ export async function reviewDocument(input, plan, draft, ask, stage = 'reviewing
   const hedge = hedgeIssue(input.role, draft);
   if (hedge) {
     review.issues.push({ id: `ISSUE-${review.issues.length + 1}`, ...hedge });
+    review.outcome = 'needs_revision';
+  }
+  // 过程话、“落点”标题、悬空引用、重复、方案缺钱/时间/人/风险/资质/止损：程序数出来（manuscriptChecks.js）
+  for (const issue of manuscriptIssues(input.task, draft)) {
+    review.issues.push({ id: `CHECK-${review.issues.length + 1}`, ...issue });
     review.outcome = 'needs_revision';
   }
   return review;

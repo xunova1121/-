@@ -30,7 +30,7 @@ try {
     await page.waitForFunction(() => window.__jarvis?.agents);
     await page.evaluate(() => { document.querySelector('#app-splash')?.remove(); window.__jarvis.agents.openSquare(); });
     await page.waitForSelector('.wy-agent-card[data-agent="business-intelligence"]');
-    check(`${width} 广场包含原8项与企业招投标`, await page.locator('.wy-agent-card[data-agent]').count() === 9);
+    check(`${width} 广场包含原8项、企业招投标与A股交易员`, await page.locator('.wy-agent-card[data-agent]').count() === 10);
     await page.fill('.wy-agents-search-input', '招标');
     await page.waitForTimeout(180);
     check(`${width} 搜索可找到新入口`, await page.locator('.wy-agent-card[data-agent="business-intelligence"]').count() === 1);
