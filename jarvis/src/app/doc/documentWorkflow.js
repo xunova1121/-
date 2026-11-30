@@ -1,7 +1,7 @@
 import { withWebDeadline } from '../../agent/retrievalBudget.js';
 import { generateTaskBrief } from './taskBrief.js';
 import { reviewDocument } from './contentReview.js';
-import { decisionGuide, DECISION_DOCUMENT, DEFAULT_DECISION_WORDS, manuscriptIssues } from './manuscriptChecks.js';
+import { decisionGuide, DECISION_DOCUMENT, DEFAULT_DECISION_WORDS, manuscriptIssues, numberHeadings } from './manuscriptChecks.js';
 import { reviseDocument } from './targetedRevision.js';
 import { boundedText, LIMITS, workflowError } from './workflowSchema.js';
 import { documentDepth, WRITING_RULES } from './workflowPolicy.js';
@@ -103,6 +103,7 @@ export function createDocumentWorkflow(app) {
       if (prepareOnly) return { ...resultSummary(state), plan: state.plan };
       if (state.phase === 'new' || state.phase === 'planned') {
         state.draft = await draftDocument(state, ask, execution);
+        if (DECISION_DOCUMENT.test(String(state.input.task))) state.draft = numberHeadings(state.draft);
         state.original = state.draft;
         state.phase = 'drafted';
         await save();

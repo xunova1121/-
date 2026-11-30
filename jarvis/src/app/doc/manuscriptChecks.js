@@ -210,12 +210,12 @@ export function decisionGuide(task, { words = 0, sections = false } = {}) {
   if (!DECISION_DOCUMENT.test(String(task))) return '';
   return [
     sections
-      ? '这是给要拍板的人看的方案：执行摘要只由第一节负责，开头用 Markdown 引用块（> ...，250–350 字）写明核心结论、要花多少钱、多久做完、团队配置、最大风险与止损线，其他节不重复写摘要。'
-      : '这是给要拍板的人看的方案：开头先用 Markdown 引用块（> ...，250–350 字）写一页内的执行摘要（核心结论、要花多少钱、多久做完、团队配置、最大风险与止损线）。',
+      ? '这是给要审批的人看的方案：项目概述（相当于执行摘要）只由第一节负责，开头用 Markdown 引用块（> ...，250–350 字）依次写明建设什么、为什么建、解决哪些主要问题、建成后提升哪些能力，再写投资、工期和主要风险，其他节不重复写概述。'
+      : '这是给要审批的人看的方案：开头先用 Markdown 引用块（> ...，250–350 字）写项目概述（相当于执行摘要）：建设什么、为什么建、解决哪些主要问题、建成后提升哪些能力，再写投资、工期和主要风险。',
     '正文按常规章节写（项目概述、项目背景、建设目标、建设原则与依据、建设内容、实施计划、投资估算、效益分析、风险分析与保障措施，可按题目增减），章节和小节标题用名称、不写成结论句，下面几个问题必须有明确答案：花多少钱（给出测算口径和估算区间，没有数据写清假设，不编数字）、多久做完（阶段和里程碑）、谁来做（人数与核心分工）、最大风险和应对、做不成时什么时候止损。',
     REGULATED.test(String(task)) ? '这个行业受监管：要不要资质或许可、走哪条持牌/合规路径，放在前面单独讲清楚，不放到最后一笔带过。' : '',
     words ? '' : '用户没指定篇幅：正文控制在一万到一万五千字；数据表结构、接口字段、规则参数这类工程细节放进文末附录，正文只讲结论和关键设计。',
-    '写法要求：像当面给不懂技术的领导讲清楚一样写，段落写完整（通常 100–250 字），用“因为、所以、但是”把道理连起来，不切成碎句、不写口号和对仗金句；标题用常规章节名称；加粗全篇不超过 10 处，只给需要拍板的数字和结论；全篇表格控制在 10–15 张以内；不起只有写作者懂的新名字，术语第一次出现用一句话解释；平台、产品类方案要讲清谁用、谁付钱、怎么回本。'
+    '写法要求：用方案、可研报告的正式书面语，像正式上报的文件，不像当面汇报；段落写完整（通常 100–250 字），一段围绕一个主题连贯展开，用“因为、所以、同时”把道理连起来，不切成碎句、不写口语和对仗金句；正文不写写作过程和评审场景（这一节讲、不是口号、评审时）；测算假设集中写在投资估算的测算依据里，其他章节不逐段写“初步判断、可能、待核定”；标题用常规章节名称；加粗全篇不超过 10 处；全篇表格控制在 10–15 张以内；术语第一次出现用一句话解释；平台、产品类方案要讲清谁用、谁付钱、怎么回本。'
   ]
     .filter(Boolean)
     .join('');
@@ -349,7 +349,67 @@ export function manuscriptIssues(task, text) {
       problem: '自造的名词反复出现，不懂技术的读者看不懂',
       fix: '第一次出现时用一句话解释；正文多数地方换成大白话说法，不要通篇用自造词'
     });
+  const tone = formalTone(task, text);
+  if (tone.colloquial.length >= 4)
+    issues.push({
+      severity: 'must_fix',
+      location: tone.colloquial.slice(0, 8).join('、'),
+      problem: `正文口语化（${tone.colloquial.length} 处），读起来像当面汇报，不像正式方案`,
+      fix: '改成方案的规范书面语，如“改一处就行”改为“只需调整适配层配置”，“没人盯”改为“缺少专人跟踪”，“说得清”改为“有据可查”'
+    });
+  if (tone.meta.length >= 2)
+    issues.push({
+      severity: 'must_fix',
+      location: tone.meta.slice(0, 6).join('、'),
+      problem: '正文在说自己怎么写、给谁评审（“这一节讲”“不是口号”“评审时”），不是方案内容',
+      fix: '删掉这些话，直接写方案内容'
+    });
+  if (tone.hedges > 10)
+    issues.push({
+      severity: 'must_fix',
+      location: `“初步判断/可能/待核定/假设”等 ${tone.hedges} 处`,
+      problem: '正文逐段写免责的话，整份方案读起来没有底气',
+      fix: '测算依据和假设集中写在投资估算的测算依据里，其他章节按方案口吻正面写'
+    });
+  const twice = DECISION_DOCUMENT.test(String(task)) ? duplicateSentences(text) : [];
+  if (twice.length)
+    issues.push({
+      severity: 'must_fix',
+      location: twice.slice(0, 3).join(' / ').slice(0, 300),
+      problem: '同一句话在正文里原样出现了两次',
+      fix: '删掉重复的一处'
+    });
   return issues;
+}
+
+const COLLOQUIAL =
+  /就行|就好|卡住|没人盯|靠人盯|说得清|说不清|拿得出|省力得多|基本功|全看|认不认真|翻箱倒柜|扯皮|空中楼阁|垃圾进垃圾出|随手|拼数|干活|一句话[：:]|说白了|讲白了|大白话|不用愁|兜底/g;
+const META_TALK =
+  /这一节(?:讲|把|先|说)|本节(?:讲|说)|下面(?:讲|说)|不是口号|代价(?:也)?要说(?:清楚|明白)|评审时|评审(?:专家)?不必|反过来说|先说结论|说清楚(?:这|几)/g;
+const HEDGES = /初步判断|以下为(?:立项)?假设|可能存在|可能不一致|可能对不上|待核定|待确认|假设值|初始假设/g;
+
+/** 方案的语体：口语、元话语、逐段免责（2026-12-01 用户：写的什么味，每段都像断句一样）；投资估算章节里的“假设、待核定”不算 */
+export function formalTone(task, text) {
+  if (!DECISION_DOCUMENT.test(String(task))) return { colloquial: [], meta: [], hedges: 0 };
+  const body = String(text).replace(/^#{1,6}\s*.*?(?:投资估算|测算依据|附录)[\s\S]*?(?=^#{1,2}\s|$(?![\s\S]))/gm, '');
+  const all = (re) => [...String(text).matchAll(re)].map((m) => m[0]);
+  return { colloquial: all(COLLOQUIAL), meta: all(META_TALK), hedges: (body.match(HEDGES) || []).length };
+}
+
+/** 同一句话（20 字以上）原样出现两次：分节并行起草时常见 */
+export function duplicateSentences(text) {
+  const seen = new Set();
+  const out = new Set();
+  for (const line of String(text).split('\n')) {
+    if (/^\s*(?:#|\|)/.test(line)) continue;
+    for (const raw of line.split(/(?<=[。！？])/)) {
+      const sentence = raw.replace(/^[>\s\-*]+/, '').trim();
+      if (Array.from(sentence).length < 20 || !/[。！？]$/.test(sentence)) continue; // 只比完整句子，目录行、表格线不算
+      if (seen.has(sentence)) out.add(sentence);
+      seen.add(sentence);
+    }
+  }
+  return [...out];
 }
 
 /** 电报体、口号腔：满篇加粗金句、“不是……而是……”对仗（2026-11-30 用户：一句话都说不完整，全是断句短句） */
@@ -403,4 +463,68 @@ export function coinedTerms(text, min = 20) {
     if (times >= min) out.push({ term, times });
   }
   return out.sort((a, b) => b.times - a.times).slice(0, 5);
+}
+
+const CHAPTER_NUM = [
+  '一',
+  '二',
+  '三',
+  '四',
+  '五',
+  '六',
+  '七',
+  '八',
+  '九',
+  '十',
+  '十一',
+  '十二',
+  '十三',
+  '十四',
+  '十五',
+  '十六',
+  '十七',
+  '十八',
+  '十九',
+  '二十'
+];
+const OLD_NUMBER =
+  /^(?:第[一二三四五六七八九十]+[章节部分][\s、.：:]*|[一二三四五六七八九十]+[、.．]\s*|（[一二三四五六七八九十]+）\s*|\d+(?:\.\d+)*[.、．]?\s+|\d+(?:\.\d+)+\s*)/;
+
+/**
+ * 方案章节统一编号：章“一、二、”，节“1.1、1.2”，三级“1.1.1”（2026-12-01 用户那份：章没有编号、投资估算下面是 4.1、风险是 5.1，
+ * 因为各块分头并行起草、各编各的）。文档标题（#）和附录不编号；没有“##”章节时原样返回。
+ */
+export function numberHeadings(markdown) {
+  const lines = String(markdown).split('\n');
+  if (!lines.some((line) => /^##\s/.test(line))) return String(markdown);
+  let fence = false;
+  let chapter = 0;
+  let section = 0;
+  let sub = 0;
+  let appendix = false;
+  return lines
+    .map((line) => {
+      if (/^\s*```/.test(line)) fence = !fence;
+      const m = !fence && /^(#{2,4})\s+(.*)$/.exec(line);
+      if (!m) return line;
+      const level = m[1].length;
+      const title = m[2].trim().replace(OLD_NUMBER, '').trim();
+      if (level === 2) {
+        appendix = /^附录|^附件/.test(title);
+        if (appendix) return line;
+        chapter++;
+        section = 0;
+        sub = 0;
+        return `## ${CHAPTER_NUM[chapter - 1] || chapter}、${title}`;
+      }
+      if (appendix || !chapter) return line;
+      if (level === 3) {
+        section++;
+        sub = 0;
+        return `### ${chapter}.${section} ${title}`;
+      }
+      sub++;
+      return `#### ${chapter}.${section}.${sub} ${title}`;
+    })
+    .join('\n');
 }

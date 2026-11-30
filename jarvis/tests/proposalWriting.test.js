@@ -1,3 +1,4 @@
+import { formalTone, duplicateSentences, numberHeadings, manuscriptIssues as allIssues } from '../src/app/doc/manuscriptChecks.js';
 import { describe, it, expect } from 'vitest';
 import {
   processTalk, landingHeadings, sectionIds, danglingRefs, repeats, decisionGaps, decisionGuide, manuscriptIssues,
@@ -230,3 +231,63 @@ describe('方案按常规章节写，标题用名称不用结论句（2026-11-30
     expect(m.sentenceHeadings('写一封感谢信', md)).toEqual([]);
   });
 });
+
+// 2026-12-01 用户：资产平台方案“写的什么味，每段写的都像断句一样”——口语、在正文里说自己怎么写、逐段免责、整句重复、章节编号各编各的
+describe('方案用正式书面语', () => {
+  const task = '做一份资产平台的建设方案';
+  const oral = '集团想看收益只能临时拼数，证照到期没人盯，续办迟了才被发现。后面换系统改一处就行，检查时拿得出证据，比事后补材料省力得多。';
+  const meta = '这一节讲两件事：守住的规矩和合规要求。这几条原则不是口号，评审时不必逐条看。代价也要说清楚。';
+  const hedge = '以下为立项假设，初步判断台账口径可能不一致，金额待核定。'.repeat(4);
+
+  it('口语、元话语、逐段免责都查得出；投资估算里的“假设、待核定”不算；非方案不查', () => {
+    const t = formalTone(task, `## 一、项目背景\n\n${oral}${meta}${hedge}`);
+    expect(t.colloquial.length).toBeGreaterThanOrEqual(4);
+    expect(t.meta.length).toBeGreaterThanOrEqual(3);
+    expect(t.hedges).toBeGreaterThan(10);
+    expect(formalTone(task, `## 七、投资估算\n\n${hedge}`).hedges).toBe(0);
+    expect(formalTone('写一篇游记', oral + meta).colloquial).toEqual([]);
+    const issues = allIssues(task, `# 方案\n\n## 一、项目背景\n\n${oral}${meta}${hedge}`).map((i) => i.problem).join('\n');
+    expect(issues).toMatch(/口语化/);
+    expect(issues).toMatch(/说自己怎么写/);
+    expect(issues).toMatch(/免责/);
+  });
+
+  it('规范书面语不误报', () => {
+    const formal = '为解决集团资产账实不符、权属资料分散和处置审批无留痕等问题，拟建设国有资产全生命周期管理平台。平台通过统一资产编码和集中台账，实现资产从购置入账到报废核销的全过程记录，同时与财务核算系统按月对账，提升资产管理的规范化水平。';
+    const t = formalTone(task, `## 一、项目概述\n\n${formal}`);
+    expect(t.colloquial).toEqual([]);
+    expect(t.meta).toEqual([]);
+    expect(t.hedges).toBe(0);
+  });
+
+  it('同一句话出现两次查得出；目录行、标题不算', () => {
+    const s = '集团层面汇总资产总量需要各单位上报表格后再人工合并。';
+    expect(duplicateSentences(`${s}\n\n其他内容。\n\n${s}`)).toEqual([s]);
+    expect(duplicateSentences('1.1 问题不在信息不足，而在决策不可验证\n\n1.1 问题不在信息不足，而在决策不可验证')).toEqual([]);
+  });
+
+  it('章节统一编号：章“一、”节“1.1”，去掉各块自带的乱编号，附录和文档标题不编', () => {
+    const md = '# 资产平台建设方案\n\n## 项目概述\n\n正文\n\n### 1.1 建设内容\n\n## 二、项目背景\n\n### 2.1 现状\n\n## 投资估算\n\n### 4.1 费用构成\n\n### 4.2 测算依据\n\n#### 人员\n\n## 附录A 接口清单\n\n### A.1 财务接口';
+    const out = numberHeadings(md);
+    expect(out).toContain('# 资产平台建设方案');
+    expect(out).toContain('## 一、项目概述');
+    expect(out).toContain('### 1.1 建设内容');
+    expect(out).toContain('## 二、项目背景');
+    expect(out).toContain('## 三、投资估算');
+    expect(out).toContain('### 3.1 费用构成');
+    expect(out).toContain('### 3.2 测算依据');
+    expect(out).toContain('#### 3.2.1 人员');
+    expect(out).toContain('## 附录A 接口清单');
+    expect(out).toContain('### A.1 财务接口');
+    expect(numberHeadings('# 标题\n\n正文')).toBe('# 标题\n\n正文');
+  });
+
+  it('写法规则：正式书面语，不再要求“像当面给领导讲”；假设集中写在投资估算', () => {
+    expect(METHOD).toMatch(/正式书面语/);
+    expect(METHOD).not.toMatch(/当面讲/);
+    expect(METHOD).toMatch(/集中写在“投资估算”/);
+    expect(decisionGuide(task)).toMatch(/解决哪些主要问题[\s\S]*提升哪些能力/);
+    expect(decisionGuide(task)).not.toMatch(/像当面给不懂技术的领导讲清楚/);
+  });
+});
+

@@ -8,7 +8,7 @@ import { boundedText, LIMITS, workflowError } from '../app/doc/workflowSchema.js
 import { createDocumentResearch } from './documentResearch.js';
 import { preserveUserRequest } from '../app/doc/workflowPolicy.js';
 import { ALL_STYLE_IDS } from './pptStyles.js';
-import { DECISION_DOCUMENT } from '../app/doc/manuscriptChecks.js';
+import { DECISION_DOCUMENT, numberHeadings } from '../app/doc/manuscriptChecks.js';
 import { SHEET_STYLE_IDS } from './spreadsheetDesign.js';
 
 /** 方案、报告这类要讨论的长文：先出草稿（2026-11-30 用户：没定稿的先在对话框沟通修改，确定后再生成 Word） */
@@ -93,11 +93,12 @@ export function createProfessionalDocumentTools(ctx) {
   /** 定稿：把用户确认过（可能改过）的草稿直接排版成文件，不再调用模型 */
   const finalize = async (args, execution) => {
     const source = ws.normalize(args.draft_path);
-    const content = await ws.readText(source).catch(() => null);
+    let content = await ws.readText(source).catch(() => null);
     if (!content?.trim()) throw workflowError(`找不到草稿：${source}`, 'DOCUMENT_INPUT');
     const format = args.format && args.format !== 'md' ? args.format : 'docx';
     const task = String(args.task || execution.requestText || '');
     const decision = DECISION_DOCUMENT.test(task) || DECISION_DOCUMENT.test(content.slice(0, 200));
+    if (decision) content = numberHeadings(content); // 用户改草稿时增删了章节，定稿时重新统一编号
     const generator = createDocumentGenerateTool({ ...ctx, documentMemoOwner: ctx });
     const generated = await generator.run(
       {
