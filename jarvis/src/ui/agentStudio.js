@@ -24,7 +24,8 @@ const copy = {
   'health-advisor': ['CARE FOR YOURSELF', '从今天起，照顾好自己。'],
   'deep-researcher': ['EXPLORE WITH EVIDENCE', '复杂的问题，一起理清。'],
   'travel-weather': ['READY FOR YOUR JOURNEY', '带着好天气，出发。'],
-  'market-quotes': ['FOLLOW THE NUMBERS', '行情有数字，判断有依据。']
+  'market-quotes': ['FOLLOW THE NUMBERS', '行情有数字，判断有依据。'],
+  'stock-trader': ['TRADE THE PLAN', '先看全局，再定买点和止损。']
 };
 
 export function studioFeatures(onPick) {

@@ -157,7 +157,7 @@ describe('可选企百科与新智能体目录', () => {
     expect(() => qibookConfig({ ...old, qibookBaseUrl: 'https://name:secret@bad.test' })).toThrow();
   });
   it('原40/80题基线保持；新目录实际包含第9项，全部工具已实现', async () => {
-    expect(BUILTIN_AGENTS).toHaveLength(8); expect(ALL_BUILTIN_AGENTS).toHaveLength(9);
+    expect(BUILTIN_AGENTS).toHaveLength(8); expect(ALL_BUILTIN_AGENTS).toHaveLength(10); // 2026-11-30 加第10项“A股交易员”（目录扩充；首批8个评测基线不变）
     expect(validateProfile(BUSINESS_AGENT)).toEqual(BUSINESS_AGENT);
     const names = createTools({ fetchViaGateway: vi.fn() }).map(t => t.name);
     for (const name of BUSINESS_AGENT.tools) expect(names, name).toContain(name);

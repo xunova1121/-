@@ -26,6 +26,22 @@ export function isWorkday(date) {
   return weekday !== 0 && weekday !== 6;
 }
 
+/** A 股交易日：周一到周五且不在放假区间（调休补班的周末交易所不开市，和工作日不同） */
+export function isTradingDay(date) {
+  const year = Number(date.slice(0, 4));
+  const md = date.slice(5);
+  if (HOLIDAYS_CN[year]?.off.some(([start, end]) => md >= start && md <= end)) return false;
+  const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
+  return weekday !== 0 && weekday !== 6;
+}
+
+/** 某天之前（includeSelf 时含当天）最近的交易日；最多往回找 20 天 */
+export function lastTradingDay(date, { includeSelf = true } = {}) {
+  let d = includeSelf ? date : dateStep(date, -1);
+  for (let i = 0; i < 20 && !isTradingDay(d); i++) d = dateStep(d, -1);
+  return d;
+}
+
 export function dateStep(date, days) {
   const [year, month, day] = date.split('-').map(Number);
   const p = civilParts(civilStamp({ year, month, day }) + days * DAY_MS, 'UTC');

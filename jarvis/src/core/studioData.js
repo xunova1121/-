@@ -40,6 +40,7 @@ const ALIASES = {
   'deep-researcher': '调研 研究 资料 新闻 分析',
   'travel-weather': '出行 旅行 天气',
   'market-quotes': '股票 股价 金价 汇率 行情',
+  'stock-trader': '炒股 选股 交易 板块 盘前 早报 止损 仓位 A股',
   'health-advisor': '健康 运动 健身 饮食'
 };
 export function matchesAgent(profile, query) {

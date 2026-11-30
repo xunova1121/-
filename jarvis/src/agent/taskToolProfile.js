@@ -4,12 +4,16 @@ import { CORE } from './toolLoader.js';
 import { isPhoneRequest } from '../../shared/phoneControl.js';
 import { textPosterRequest, POSTER_TOOLS } from './posterRouting.js';
 import { visualSceneRequest, VISUAL_SCENE_TOOLS } from './visualSceneRouting.js';
+import { TRADER_TOOLS } from './marketTrader.js';
 
 // 画图类请求（2026-11-17 复查：“业务图/泳道图/思维导图”调不出画图工具，架构图请求还混进了海报工具）
 export const DIAGRAM_REQUEST = /架构图|拓扑图|部署图|组织架构|业务架构|技术架构|系统架构|关系图|业务图|流程图|泳道图|审批流|思维导图|脑图|时序图|ER图|E-R图|甘特图|数据流图|结构图|状态图|树形图|步骤图|飞轮|循环图|时间轴|时间线|大事记|象限图|四象限|漏斗图|金字塔|鱼骨图|因果图|类图|桑基|雷达图|热力图|矩形树|瀑布图|韦恩图|看板|权限矩阵|用户旅程|服务蓝图|故事地图|柱状图|条形图|折线图|饼图|环形图|散点图|气泡图|排期图|进度图/i;
 const DIAGRAM_TOOLS = ['create_flowchart', 'create_chart', 'create_diagram', 'export_diagram', 'render_diagram', 'build_architecture', 'read_task_method', 'verify_delivery', 'read_file', 'list_files', 'find_files', 'read_document_structure', 'preview'];
 // 交互演示：不说“大屏”也要能调出 Demo 工具
 const DEMO_REQUEST = /(?:交互|演示|展示|原型)[^。！？\n]{0,8}(?:Demo|页面|原型)|产品原型|(?:做|生成|制作)[^。！？\n]{0,8}Demo/i;
+
+/** 炒股决策类问题（不只是查个价）：带上交易员工具 */
+export const TRADING_REQUEST = /盘前|早报|复盘|板块|热点|主线|选股|荐股|推荐.{0,6}股|个股|能不能买|该不该买|买点|卖点|止损|涨停|连板|龙头|仓位|加仓|减仓|持仓.{0,6}(?:操作|怎么办|建议)|(?:明天|今天|后市|下周).{0,6}(?:大盘|股市|A股)|(?:大盘|股市|A股).{0,6}(?:预测|走势|怎么走|会涨|会跌)/;
 
 const BASIC = ['execution_capabilities', 'read_task_requirements', 'read_tool_result', 'review_task', 'need_more_time', 'request_capable_model'];
 const MEMORY = ['recall', 'read_memory', 'remember', 'kb_search', 'search_conversations', 'read_conversation', 'list_my_messages', 'list_work_records'];
@@ -55,6 +59,8 @@ function textToolCore(intent, text, { strict = false } = {}) {
   if (/生成图片|画图|图片|照片|唱(?:一?首|个)?歌|歌曲|视频/.test(value)) { add(MEDIA_TOOLS); return names; }
   if (/招投标|招标|中标|采购公告|股东|股权|工商|查企业|查公司|对外投资/.test(value)) add(['search_tenders', 'read_tender_notice', 'lookup_company', 'time_calc', ...SEARCH]);
   if (/天气|温度|下雨|气温/.test(value)) add(['get_weather', 'get_current_time', ...SEARCH]);
+  // 炒股：盘前早报、主线板块、选股、买点止损（2026-11-30 交易员工具）
+  else if (TRADING_REQUEST.test(value)) add([...TRADER_TOOLS, 'get_market_quote', 'get_stock_kline', 'get_today_news', 'verify_numbers', 'time_calc', 'list_holdings', 'holding_profit', ...SEARCH]);
   else if (/股价|行情|金价|汇率|大盘|美股|港股|油价|股票/.test(value)) add(['get_market_quote', 'get_stock_kline', 'verify_numbers', 'time_calc', 'list_holdings', 'holding_profit', ...SEARCH]);
   else if (/比分|赛程|比赛|足球|篮球|新闻|资讯/.test(value)) add(['get_today_news', 'get_sports_scores', ...SEARCH]);
   else if (/时间|日期|几点|星期|工作日|倒计时|年龄|计算|换算|平均|百分比|月供|相差/.test(value)) add(['time_calc', 'verify_numbers', 'get_current_time', 'run_javascript']);

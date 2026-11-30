@@ -9,6 +9,7 @@
  *   - 连续失败 3 次自动停用，等用户检查后重新启用
  */
 import { collection, uid } from './store.js';
+import { isTradingDay } from './holidaysCN.js';
 
 const kv = collection('kv');
 const KEY = 'schedules';
@@ -21,7 +22,7 @@ export const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
 /**
  * 下一次运行时间（毫秒时间戳）；仅一次且已过期返回 null
- * @param {{ kind: 'daily'|'workdays'|'weekly'|'once'|'interval', time?: string, weekday?: number, at?: number, everyMinutes?: number }} s
+ * @param {{ kind: 'daily'|'workdays'|'tradingdays'|'weekly'|'once'|'interval', time?: string, weekday?: number, at?: number, everyMinutes?: number }} s
  */
 export function nextRun(s, from = Date.now()) {
   if (s.kind === 'once') return s.at > from ? s.at : null;
@@ -36,12 +37,14 @@ export function nextRun(s, from = Date.now()) {
   const d = new Date(from);
   d.setSeconds(0, 0);
   d.setHours(hh, mm);
-  for (let i = 0; i < 8; i++) {
+  // 交易日（A 股开市日）要跳过长假：国庆加周末最多连休 9 天，往后找 20 天
+  for (let i = 0; i < (s.kind === 'tradingdays' ? 20 : 8); i++) {
     const c = new Date(d.getFullYear(), d.getMonth(), d.getDate() + i, hh, mm, 0, 0);
     if (c.getTime() <= from) continue;
     const wd = c.getDay();
     if (s.kind === 'daily') return c.getTime();
     if (s.kind === 'workdays' && wd >= 1 && wd <= 5) return c.getTime();
+    if (s.kind === 'tradingdays' && isTradingDay(`${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, '0')}-${String(c.getDate()).padStart(2, '0')}`)) return c.getTime();
     if (s.kind === 'weekly' && wd === Number(s.weekday ?? 1)) return c.getTime();
   }
   return null;
@@ -53,6 +56,7 @@ export function describe(s) {
   if (s.kind === 'interval') return `每 ${s.everyMinutes} 分钟`;
   if (s.kind === 'daily') return `每天 ${s.time}`;
   if (s.kind === 'workdays') return `工作日 ${s.time}`;
+  if (s.kind === 'tradingdays') return `交易日 ${s.time}`;
   return `每周${WEEKDAYS[s.weekday ?? 1]} ${s.time}`;
 }
 
@@ -80,6 +84,7 @@ export function parseWhen(text, from = Date.now()) {
     return { kind: 'once', at: new Date(d.getFullYear(), d.getMonth(), d.getDate() + add, hh, mm).getTime() };
   }
   if ((m = t.match(/每(?:周|星期|礼拜)([一二三四五六日天])/))) return { kind: 'weekly', weekday: '日一二三四五六天'.indexOf(m[1]) % 7, time: clockOf(t.slice(m.index + m[0].length)) || '09:00' };
+  if (/交易日|开市日|开盘日/.test(t)) return { kind: 'tradingdays', time: clockOf(t.replace(/每个?交易日|交易日|开市日|开盘日/, '')) || '08:45' };
   if (/工作日|周一到周五|每个工作日/.test(t)) return { kind: 'workdays', time: clockOf(t.replace(/工作日|周一到周五|每个工作日/, '')) || '09:00' };
   if (/每天|每日|天天/.test(t)) return { kind: 'daily', time: clockOf(t.replace(/每天|每日|天天/, '')) || '09:00' };
   throw new Error(`看不懂这个时间：“${text}”。可以说：每天 9:00、工作日 18:30、每周五 17:30、每 30 分钟、明天 8 点、2026-10-20 15:00`);
@@ -138,7 +143,7 @@ export async function upsert(input) {
     attempts: 0
   };
   if (!s.prompt) throw new Error('请写明要让未央做什么');
-  if (!['daily', 'workdays', 'weekly', 'once', 'interval'].includes(s.kind)) throw new Error('时间类型不对');
+  if (!['daily', 'workdays', 'tradingdays', 'weekly', 'once', 'interval'].includes(s.kind)) throw new Error('时间类型不对');
   s.nextRun = nextRun(s);
   if (s.kind === 'once' && !s.nextRun && !old) throw new Error('这个时间已经过去了');
   await saveAll(old ? items.map((x) => (x.id === s.id ? s : x)) : [...items, s]);
