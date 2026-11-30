@@ -52,7 +52,9 @@ export function typographyFromText(text = '') {
     const numeric = clause.replace(/(?:段前|段后|固定(?:行距)?|行距)[^\d，,。；;]{0,4}\d+(?:\.\d+)?\s*(?:pt|磅)/gi, '');
     const named = numeric.match(/小初|初号|小[一二三四五六](?:号)?(?!点|些)|[一二三四五六]号/)?.[0]?.replace(/^(小[一二三四五六])号$/, '$1');
     const size = named ? sizeNames[named] : Number(numeric.match(/(\d{1,2}(?:\.\d+)?)\s*(?:pt|磅)/i)?.[1]) || undefined;
-    const multiple = /([1-3](?:\.\d+)?)\s*倍(?:行距)?/.exec(clause);
+    // “2.5 倍”必须和“行距”连在一起才算：要求里“效率提升 2.5 倍”曾被当成 2.5 倍行距，一份方案排到 59 页（2026-11-30）
+    const lineMatch = /([1-3](?:\.\d+)?)\s*倍\s*行距|行距\s*(?:为|是|[:：])?\s*([1-3](?:\.\d+)?)\s*倍/.exec(clause);
+    const multiple = lineMatch && [lineMatch[0], lineMatch[1] ?? lineMatch[2]];
     const exact = /固定(?:行距)?(?:为|[:：])?\s*(\d+(?:\.\d+)?)\s*(?:pt|磅)/i.exec(clause);
     const after = /段后(?:间距)?(?:为|[:：])?\s*(\d+(?:\.\d+)?)\s*(?:pt|磅)/i.exec(clause);
     const before = /段前(?:间距)?(?:为|[:：])?\s*(\d+(?:\.\d+)?)\s*(?:pt|磅)/i.exec(clause);

@@ -14,7 +14,7 @@
 
 /** 写作过程用语：读者没参加过“讨论”，也看不到“上一稿” */
 const PROCESS_TALK =
-  /此前(?:的)?讨论|之前(?:的)?讨论|前面讨论中|讨论中(?:已经)?(?:出现|提到|发现)|上一稿|上一版(?:方案|稿)|初稿中|本稿|审稿意见|评审意见|审查意见|审查员|被推翻的论据|用户(?:反馈|指出|要求)(?:过|中)|本节的落点|写作过程/g;
+  /此前(?:的)?讨论|之前(?:的)?讨论|前面讨论中|讨论中(?:已经)?(?:出现|提到|发现)|上一稿|上一版(?:方案|稿)|初稿中|本稿|审稿意见|评审意见|审查意见|审查员|被推翻的论据|用户(?:反馈|指出|要求)(?:过|中)|本节的落点|写作过程|全文控制在|篇幅控制在|全篇(?:表格)?(?:控制在|不超过)|表格只留给|免得读成|正文不展开|按写作要求/g;
 
 const headingsOf = (text) => [...String(text).matchAll(/^(#{1,6})\s+(.+?)\s*$/gm)].map((m) => ({ level: m[1].length, text: m[2].trim(), index: m.index }));
 const snippet = (text, index, size = 40) =>
@@ -215,7 +215,7 @@ export function decisionGuide(task, { words = 0, sections = false } = {}) {
     '正文章节按读者的追问顺序组织，抓住 1–2 个决定成败的核心问题重点展开，下面几个问题必须有明确答案：花多少钱（给出测算口径和估算区间，没有数据写清假设，不编数字）、多久做完（阶段和里程碑）、谁来做（人数与核心分工）、最大风险和应对、做不成时什么时候止损。',
     REGULATED.test(String(task)) ? '这个行业受监管：要不要资质或许可、走哪条持牌/合规路径，放在前面单独讲清楚，不放到最后一笔带过。' : '',
     words ? '' : '用户没指定篇幅：正文控制在一万到一万五千字；数据表结构、接口字段、规则参数这类工程细节放进文末附录，正文只讲结论和关键设计。',
-    '阅读体验硬要求：二级标题尽量写成结论/观点句；短段为主（50–120 字，单段不超 180 字）；每 2–3 段加粗一句核心结论方便扫读；全篇表格控制在 10–15 张以内；术语第一次出现用一句话解释，不用只有写作者自己懂的内部黑话。'
+    '写法要求：像当面给不懂技术的领导讲清楚一样写，段落写完整（通常 100–250 字），用“因为、所以、但是”把道理连起来，不切成碎句、不写口号和对仗金句；标题说清这节讲什么；加粗全篇不超过 10 处，只给需要拍板的数字和结论；全篇表格控制在 10–15 张以内；不起只有写作者懂的新名字，术语第一次出现用一句话解释；平台、产品类方案要讲清谁用、谁付钱、怎么回本。'
   ]
     .filter(Boolean)
     .join('');
@@ -279,17 +279,19 @@ export function manuscriptIssues(task, text) {
       problem: `方案没回答决策者必问的问题：${gaps.map((g) => g.ask).join('、')}`,
       fix: '在合适的章节补上（钱给测算口径和估算区间，没有数据写清假设，不编数字；时间给阶段和里程碑；团队给人数与核心分工；止损给可检验的项目级条件；受监管行业写清资质/持牌路径）'
     });
-  const walls = longParagraphs(text);
-  if (walls.length >= 8)
+  // 文字墙：2026-11-30 用户反馈“一句话都说不完整，全是断句短句”——原来 180 字就算文字墙、8 段就必须返工，
+  // 模型为了躲检查把道理切成碎句。现在 400 字以上才算、只做提醒，不强制返工
+  const walls = longParagraphs(text, 400);
+  if (walls.length >= 5)
     issues.push({
-      severity: 'must_fix',
+      severity: 'warning',
       location: walls
         .slice(0, 4)
         .map((w) => `${w.quote}…(${w.len}字)`)
         .join(' / ')
         .slice(0, 300),
-      problem: `正文有 ${walls.length} 段超过 180 字的长文字墙，严重影响扫读`,
-      fix: '把过长段落按逻辑拆成 50–120 字的短段，每段只讲一层意思，并加粗关键结论句'
+      problem: `正文有 ${walls.length} 段超过 400 字的长段落`,
+      fix: '按意思拆成两三段，每段仍要讲完一个完整的意思，不要切成碎句'
     });
   const tables = tableCount(text);
   if (tables > 22)
@@ -307,5 +309,82 @@ export function manuscriptIssues(task, text) {
       problem: `决策类建设方案正文里高频出现字段/接口/事务等工程规格词（${jargon} 处），读起来像开发规格书`,
       fix: '正文只保留业务判断与关键架构取舍，把字段清单、接口定义、状态码和规则参数移到文末附录'
     });
+  const tele = telegraphStyle(text);
+  if (tele)
+    issues.push({
+      severity: 'must_fix',
+      location: tele.location,
+      problem: tele.problem,
+      fix: '改成完整的段落：每段讲清是什么、为什么、怎么做，句子有主语，用“因为、所以、但是”把道理连起来；加粗全篇不超过 10 处，只留给需要拍板的数字和结论；少用“不是……而是……”对仗句'
+    });
+  const premise = inventedPremise(task, text);
+  if (premise.length)
+    issues.push({
+      severity: 'must_fix',
+      location: premise.join('、'),
+      problem: `正文假定存在“${premise.join('、')}”，但用户的要求里没有提到`,
+      fix: '按用户的原始要求写；不知道有没有现成系统时，按新建来写，或者在假设里写明“如已有系统，可改为对接”'
+    });
+  const defensive = defensiveHeadings(text);
+  if (defensive.length)
+    issues.push({
+      severity: 'must_fix',
+      location: defensive.join('、').slice(0, 300),
+      problem: '标题在推脱（“不给数字”“给口径不给”“待填”），和正文给出的测算自相矛盾',
+      fix: '标题直接说明这节给出了什么，如“投入估算：首年约 150–240 万元”'
+    });
+  const coined = coinedTerms(text);
+  if (coined.length)
+    issues.push({
+      severity: 'must_fix',
+      location: coined.map((c) => `“${c.term}”×${c.times}`).join('；'),
+      problem: '自造的名词反复出现，不懂技术的读者看不懂',
+      fix: '第一次出现时用一句话解释；正文多数地方换成大白话说法，不要通篇用自造词'
+    });
   return issues;
+}
+
+/** 电报体、口号腔：满篇加粗金句、“不是……而是……”对仗（2026-11-30 用户：一句话都说不完整，全是断句短句） */
+export function telegraphStyle(text) {
+  const body = String(text)
+    .replace(/^#{1,6}\s.*$/gm, '')
+    .replace(/^\s*\|.*$/gm, '');
+  const chars = body.replace(/\s/g, '').length;
+  if (chars < DECISION_MIN_CHARS) return null;
+  const bold = (body.match(/\*\*[^*\n]+\*\*/g) ?? []).length;
+  const contrast = (body.match(/不是[^，。；\n]{1,16}[，,]\s*(?:而)?是|不靠[^，。；\n]{1,16}[，,]\s*靠|这是两回事/g) ?? []).length;
+  const perK = (n) => (n / chars) * 1000;
+  // 按密度算：另一份写得好的方案每千字加粗 1.3 处、对仗 8 处，未央那份每千字 7.2 处、对仗 19 处
+  if (perK(bold) <= 3 && contrast < 12) return null;
+  return {
+    location: `加粗 ${bold} 处（每千字 ${perK(bold).toFixed(1)} 处）、对仗句 ${contrast} 处`,
+    problem: '满篇加粗金句和“不是……而是……”对仗句，读起来像一串口号，道理没讲完整'
+  };
+}
+
+/** 用户没提过的前提：“原平台 / 现有系统 / 现有原型” */
+export function inventedPremise(task, text) {
+  const words = [...new Set(String(text).match(/原平台|原系统|原有平台|原有系统|现有平台|现有系统|现有原型|旧平台|老系统/g) ?? [])];
+  if (/现有|已有|原有|改造|升级|对接|旧/.test(String(task))) return [];
+  return words;
+}
+
+/** 推脱的标题 */
+export function defensiveHeadings(text) {
+  return [...String(text).matchAll(/^#{1,6}\s+(.*)$/gm)].map((m) => m[1]).filter((h) => /不给数字|给口径不给|不给一个|假装精确|待填/.test(h));
+}
+
+/** 带引号定义过、之后又反复出现的自造词（“研判单”出现 60 次） */
+export function coinedTerms(text, min = 20) {
+  const body = String(text);
+  const seen = new Set();
+  const out = [];
+  for (const m of body.matchAll(/[“"]([\u4e00-\u9fff]{2,5})[”"]/g)) {
+    const term = m[1];
+    if (seen.has(term)) continue;
+    seen.add(term);
+    const times = body.split(term).length - 1;
+    if (times >= min) out.push({ term, times });
+  }
+  return out.sort((a, b) => b.times - a.times).slice(0, 5);
 }

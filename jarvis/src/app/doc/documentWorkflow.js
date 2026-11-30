@@ -181,6 +181,24 @@ export function groupOutlineBlocks(sections, maxBlocks = 5) {
   return out;
 }
 
+/**
+ * 底稿里的一条章节：“七、合规结论是立项前置项｜论点：……”或“背景：……” → 标题 + 要点。
+ * 原来只按冒号切，“｜论点”留在了章节标题里（2026-11-30 用户方案第七章标题带着“｜论点”）。
+ */
+export function splitStructureItem(item) {
+  const text = String(item ?? '').trim();
+  const cut = text.search(/[：:｜|]/);
+  const heading = (cut > 0 && cut <= 40 ? text.slice(0, cut) : text.slice(0, 30)).trim();
+  const rest =
+    cut > 0
+      ? text
+          .slice(cut + 1)
+          .replace(/^\s*(?:论点|要点|内容|说明)?\s*[：:｜|]?\s*/, '')
+          .trim()
+      : '';
+  return { heading, points: rest ? [rest] : [] };
+}
+
 /** 长文（Word / PDF / 网页 / Markdown）按推演出的章节分节写：整篇一次写完，长方案在时限内写不完、写不深 */
 function sectionOutline(state) {
   const structure = state.plan?.scenarios?.structure || [];
@@ -189,10 +207,7 @@ function sectionOutline(state) {
   if (budget.compact) return null;
   if (state.depth !== 'expert' || !['docx', 'pdf', 'md', 'html'].includes(state.input.format) || structure.length < 3) return null;
   const parsed = structure.slice(0, 10).map((item) => {
-    const text = String(item).trim();
-    const cut = text.search(/[：:]/);
-    const heading = (cut > 0 && cut <= 30 ? text.slice(0, cut) : text.slice(0, 30)).trim();
-    return { heading, points: cut > 0 ? [text.slice(cut + 1).trim()].filter(Boolean) : [] };
+    return splitStructureItem(item);
   });
   // 用户没要求超长篇（>1.5 万字）且超过 6 节时，合并为 5 个连贯大块（保留 ≤6 节的原有粒度）
   if ((!budget.target || budget.target <= 15000) && parsed.length > 6) return groupOutlineBlocks(parsed, 5);

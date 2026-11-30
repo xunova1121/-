@@ -82,3 +82,9 @@ it('真实工具读取偏好且缓存随字体改变失效，当前字号不被�
   xml = await (await openOfficePackage(await ws.readBlob('字体.docx'))).file('word/styles.xml').async('string');
   expect(xml).toContain('楷体');
 });
+
+it('“X 倍”要和“行距”连在一起才算行距：“效率提升 2.5 倍”不能把正文排成 2.5 倍行距（2026-11-30 方案 1.6 万字排了 59 页）', () => {
+  expect(typographyFromText('写一个交易平台建设方案，目标是核对效率提升 2.5 倍').body?.line).toBeUndefined();
+  expect(typographyFromText('正文行距 2 倍').body).toMatchObject({ line: { rule: 'auto', value: 2 } });
+  expect(typographyFromText('Word正文1.5倍行距').body).toMatchObject({ line: { rule: 'auto', value: 1.5 } });
+});

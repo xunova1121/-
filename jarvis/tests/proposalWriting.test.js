@@ -109,8 +109,11 @@ describe('写作规则', () => {
     expect(WRITING_RULES).toMatch(/此前讨论/);
     expect(WRITING_RULES).toMatch(/真实存在的章节/);
     expect(METHOD).toMatch(/不要写成“本节的落点”/);
-    expect(METHOD).toMatch(/50–120 字/);
-    expect(METHOD).toMatch(/加粗/);
+    // 2026-11-30 用户：“一句话都说不完整，全是断句短句”——原断言要求“50–120 字短段”“每 2–3 段加粗”，正是病根；按用户反馈改成新要求
+    expect(METHOD).toMatch(/100–250 字/);
+    expect(METHOD).toMatch(/加粗只用在读者需要拍板的数字和结论上，全篇不超过 10 处/);
+    expect(METHOD).toMatch(/因为、所以、但是/);
+    expect(METHOD).not.toMatch(/每 2–3 段把最核心的一句判断\*\*加粗\*\*/);
     expect(METHOD).toMatch(/不超过 15 张/);
   });
 
@@ -174,5 +177,41 @@ describe('排版与文件', () => {
     for (let i = 0; i < 5; i++) await store.save(state);
     expect([...files.keys()]).toEqual([state.stateFile]);
     expect(state.stateFile).toMatch(/^文档流程\/t\/state-5-/);
+  });
+});
+
+describe('话要说完整、不编前提（2026-11-30 用户：一句话都说不完整，全是断句短句 / 又白话又听不懂）', async () => {
+  const m = await import('../src/app/doc/manuscriptChecks.js');
+  const { splitStructureItem } = await import('../src/app/doc/documentWorkflow.js');
+  const body = (extra) => `# A股交易推荐平台建设方案\n\n## 一、结论\n\n${'平台每天收盘后整理候选股并给出理由和来源，'.repeat(60)}${extra}`;
+
+  it('电报体：满篇加粗金句、“不是……而是……”对仗；按密度算，正常加粗不误报', () => {
+    const slogans = Array.from({ length: 20 }, (_, i) => `**第${i}条底线不靠自觉，靠系统。**这不是禁用，是没有。`).join('\n\n');
+    expect(m.telegraphStyle(body(slogans))).not.toBeNull();
+    expect(m.telegraphStyle(body('**首年投入约 150–240 万元。**'))).toBeNull();
+  });
+
+  it('要求里没提的“原平台 / 现有原型”不许当前提；用户说了改造现有系统就不报', () => {
+    expect(m.inventedPremise('写一个股票交易平台建设方案', '不重建原平台，以研判单为入口做增强。现有原型里有一个按钮。')).toEqual(['原平台', '现有原型']);
+    expect(m.inventedPremise('现有交易系统升级改造方案', '原系统保留。')).toEqual([]);
+  });
+
+  it('推脱的标题、反复出现的自造词、写作要求漏进正文都要改', () => {
+    expect(m.defensiveHeadings('## 投入给口径，不给一个假装精确的数\n\n## 八、工期、人力、预算给口径不给数字\n\n## 投入估算')).toHaveLength(2);
+    expect(m.coinedTerms(`“研判单”是一张单子。${'研判单'.repeat(25)}`)).toEqual([{ term: '研判单', times: 26 }]);
+    expect(m.processTalk('全文控制在约 30 页、2.5 万字。表格只留给需要对照的地方，免得读成开发规格书。').map((x) => x.phrase)).toEqual(['全文控制在', '表格只留给', '免得读成']);
+  });
+
+  it('文字墙只在 400 字以上才提醒、不强制返工（原来 180 字就必须返工，逼得模型切碎句子）', () => {
+    const para = '因为平台要给决策层看，所以每段都要把来龙去脉讲清楚，'.repeat(12);
+    const doc = `# 方案\n\n## 一\n\n${Array.from({ length: 9 }, () => para).join('\n\n')}`;
+    const wall = m.manuscriptIssues('写一份读书笔记', doc).find((i) => /长段落/.test(i.problem));
+    expect(wall).toBeUndefined();
+  });
+
+  it('底稿章节“标题｜论点：……”拆成干净的标题和要点（原来“｜论点”留在第七章标题里）', () => {
+    expect(splitStructureItem('七、合规结论是立项前置项，不是建设内容｜论点：先拿书面合规意见')).toEqual({ heading: '七、合规结论是立项前置项，不是建设内容', points: ['先拿书面合规意见'] });
+    expect(splitStructureItem('背景：现状痛点')).toEqual({ heading: '背景', points: ['现状痛点'] });
+    expect(splitStructureItem('只有标题')).toEqual({ heading: '只有标题', points: [] });
   });
 });
