@@ -28,7 +28,8 @@ export const EXTRA_RECIPES = [
     id: 'word-proposal',
     format: 'docx',
     name: '项目建议书',
-    theme: 'forest-canopy',
+    // 原来是森林绿（环保、ESG 的配色）：“股票交易平台建设方案”首页一整块深绿，用户问“绿色是什么鬼”（2026-11-30）
+    theme: 'business',
     purpose: '项目建设、立项建议、实施方案',
     options: { layout: 'proposal', cover: true },
     keywords: ['建议书', '立项', '建设', '实施方案'],

@@ -29,6 +29,11 @@ describe('Word 按文种排', () => {
     const sec = (t) => `## ${t}\n\n${'交易点按批次登记称重、检测、结算和对账记录，每一步记录操作人和时间。'.repeat(26)}\n\n`;
     const long = await generate('docx', { title: '建设方案', content: `# 建设方案\n\n${['一、背景', '二、流程', '三、结算', '四、验收'].map(sec).join('')}`, kind: 'proposal', theme: 'business' });
     expect(long.info.toc).toBe(true);
-    expect(await xml(long.blob)).toMatch(/w:fill="1F3A5F"/); // 深色封面块
+    // 2026-11-30 用户要求方案封面不要深色底（“不要这个蓝色背景”）：仍自动加封面（封面单独一节、标题在封面上），但封面没有色块
+    const doc = await xml(long.blob);
+    expect((doc.match(/<w:sectPr/g) ?? []).length).toBe(2);
+    const coverPart = doc.slice(0, doc.indexOf('<w:sectPr'));
+    expect(coverPart).toContain('建设方案');
+    expect(coverPart).not.toMatch(/w:fill="1F3A5F"/);
   });
 });

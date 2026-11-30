@@ -122,7 +122,23 @@ function blocks(tokens = []) {
 export function parseDoc(md) {
   // 单独一行的 --- 一律当分隔线（Markdown 里“文字\n---”会被当成二级标题，写文档时没人这么用）
   const text = String(md ?? '').replace(/\r\n/g, '\n').replace(/\n[ \t]*(-{3,}|\*{3,}|_{3,})[ \t]*(?=\n|$)/g, '\n\n$1\n');
-  return blocks(markedCjk.lexer(text));
+  return blocks(markedCjk.lexer(boldNumberedHeadings(text)));
+}
+
+/**
+ * 模型把小节标题写成整行加粗的“**2.2.1 证据链约束……**”：Word 里没有标题样式、不进目录（2026-11-30 用户方案里 2.2.1–2.2.3 掉样式）。
+ * 上一级编号（2.2）是真标题时，把这一行改成下一级标题；找不到上一级的不动（可能就是正文里的加粗句子）。
+ */
+export function boldNumberedHeadings(text) {
+  const levels = new Map();
+  for (const m of text.matchAll(/^(#{1,6})\s+(\d+(?:\.\d+)*)[\s、．.]/gm)) if (!levels.has(m[2])) levels.set(m[2], m[1].length);
+  if (!levels.size) return text;
+  return text.replace(/^\*\*(\d+(?:\.\d+)+)\s+([^*\n]{2,40})\*\*[ \t]*$/gm, (line, num, title) => {
+    const parent = levels.get(num.slice(0, num.lastIndexOf('.')));
+    if (!parent || parent >= 6) return line;
+    levels.set(num, parent + 1);
+    return `${'#'.repeat(parent + 1)} ${num} ${title.trim()}`;
+  });
 }
 
 /** 行内 → 纯文字 */

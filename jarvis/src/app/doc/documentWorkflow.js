@@ -172,12 +172,53 @@ function sectionOutline(state) {
   });
 }
 
+/**
+ * 分节起草给每节的底稿要点：精简成短句，并说明只在相关章节展开。
+ * 原来整份底稿 JSON（正常流、异常、结算、验收、未知事项……）原样塞给十个并行章节，每节都把异常、验收、待确认写一遍（2026-11-30）。
+ */
+export function planDigest(plan) {
+  if (!plan) return '';
+  const clip = (v, n = 90) =>
+    String(v ?? '')
+      .replace(/\s+/g, ' ')
+      .slice(0, n);
+  const list = (items, n = 8) =>
+    Array.isArray(items)
+      ? items
+          .slice(0, n)
+          .map((x) => clip(x))
+          .filter(Boolean)
+          .join('；')
+      : clip(items);
+  const b = plan.brief || {};
+  const sc = plan.scenarios || {};
+  const lines = [
+    ['用途与读者', clip(b.purpose, 160)],
+    ['推荐方向', clip(b.direction, 200)],
+    [
+      '明确要求',
+      list(
+        (b.requirements || []).map((r) => (typeof r === 'string' ? r : r?.text)),
+        20
+      )
+    ],
+    ['用户事实', list(b.facts)],
+    ['建议与假设', list(b.assumptions)],
+    ['影响决策的未知', list(b.unknowns, 5)],
+    ['正常流程', list(sc.normal)],
+    ['异常与责任', list(sc.exceptions)],
+    ['资金与费用', list(sc.settlement)],
+    ['验收场景', list(sc.acceptance)]
+  ].filter(([, v]) => v);
+  return `任务底稿要点（写作依据，不要原样抄进正文；这些是全文要点，只在和本节相关时展开，别的章节已经展开的一句带过，不要每节都写一遍异常、验收和未知事项）：\n${lines.map(([k, v]) => `- ${k}：${v}`).join('\n')}`;
+}
+
 async function draftBySections(state, outline, ask, execution) {
   execution.progress?.(`按推演出的 ${outline.length} 个章节分头起草（同时写 3 节）…`);
   const budget = documentWordBudget(state.input.task).target;
   // 方案类没指定字数：按 1.2 万字分给各节（原来不设上限，十节各自写满，一份写到 4 万字）
   const words = budget || (DECISION_DOCUMENT.test(state.input.task) ? DEFAULT_DECISION_WORDS : 0);
-  const task = `${state.input.task}\n\n任务底稿与业务推演（写作依据，不要原样抄进正文）：${JSON.stringify(state.plan)}\n\n${WRITING_RULES}${decisionGuide(state.input.task, { words: budget, sections: true })}每节写深写透，先给明确建议，再用流程、数据和可验证场景支撑。${roleGuide(state.input.role)}`;
+  const task = `${state.input.task}\n\n${planDigest(state.plan)}\n\n${WRITING_RULES}${decisionGuide(state.input.task, { words: budget, sections: true })}每节写深写透，先给明确建议，再用流程、数据和可验证场景支撑。${roleGuide(state.input.role)}`;
   // 每节的模型调用照样计数、扣预算、可停止；单节最多 4 分钟
   const llm = ({ system, prompt }) => ask('drafting', { system, prompt }, { timeoutMs: 240000 });
   const r = await writeLongDocument({

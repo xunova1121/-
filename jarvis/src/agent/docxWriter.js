@@ -45,6 +45,20 @@ const font = (key) => {
  * @param {Uint8Array|ArrayBuffer} [o.template]  用户的 .docx 模板：沿用其样式
  * @returns {Promise<{ blob: Blob, info: { toc: boolean, images: number, missingImages: string[], headings: number } }>}
  */
+/**
+ * 封面长标题按语义断成两行：“A股股票交易推荐平台 / 建设方案”，不让最后一个字单独掉到第二行（2026-11-30）。
+ * 12 字以内不断（封面标题 28 磅，色块里一行放不下十三四个字）；能在“建设方案、实施方案、可行性研究报告……”前断就在那断，否则从中间断。
+ */
+export function coverTitleLines(title) {
+  const t = String(title ?? '').trim();
+  if (Array.from(t).length <= 12) return [t];
+  const m = t.match(/^(.{4,}?)((?:建设|实施|总体|技术|解决|规划|项目|可行性研究|可行性)?(?:方案|报告|建议书|计划书|规划|研究报告))$/);
+  if (m && Array.from(m[2]).length >= 2) return [m[1], m[2]];
+  const chars = Array.from(t);
+  const half = Math.ceil(chars.length / 2);
+  return [chars.slice(0, half).join(''), chars.slice(half).join('')];
+}
+
 export async function makeDocx({ title, content, theme, cover = false, subtitle = '', author = '', date = '', toc = 'auto', loadImage = null, template = null, layout = 'report', issuer = '', docNo = '', kind = '', typography = {}, noRules = true, officialRule = true, scale = 0 }) {
   typography = normalizeTypography(typography);
   const d = await import('docx');
@@ -278,7 +292,8 @@ export async function makeDocx({ title, content, theme, cover = false, subtitle 
   const children = [];
   const front = [];
   // 方案、一般文档：深色色块封面；报告、制度：传统的居中标题封面（和公文一样的构图，用主题色）
-  if (cover && !official && K !== 'report' && K !== 'policy') {
+  // 方案（proposal）用白底居中的正式封面，不用整块深色底（2026-11-30 用户：首页那个绿色是什么鬼 / 不要这个蓝色背景）
+  if (cover && !official && K !== 'report' && K !== 'policy' && K !== 'proposal') {
     // 设计样式的封面：上半页一整块深色底（单格表格），标题白字，金色短线，底部单位和日期
     const banner = new Table({
       width: { size: 11906 - page.left - page.right, type: WidthType.DXA },
@@ -289,7 +304,7 @@ export async function makeDocx({ title, content, theme, cover = false, subtitle 
         verticalAlign: VerticalAlign.BOTTOM,
         margins: { top: 400, bottom: 500, left: 500, right: 500 },
         children: [
-          new Paragraph({ heading: HeadingLevel.TITLE, spacing: { after: 240 }, children: [new TextRun({ text: docTitle, bold: true, size: PT(typography.title?.size ?? 28), color: 'FFFFFF', font: titleFont })] }),
+          new Paragraph({ heading: HeadingLevel.TITLE, spacing: { after: 240 }, children: coverTitleLines(docTitle).map((line, i) => new TextRun({ text: line, break: i ? 1 : 0, bold: true, size: PT(typography.title?.size ?? 28), color: 'FFFFFF', font: titleFont })) }),
           ...(noRules ? [] : [new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 18, color: C.extra, space: 1 } }, indent: { right: 11906 - page.left - page.right - 1000 - 1400 }, spacing: { after: 240, line: 80, lineRule: LineRuleType.EXACT }, children: [] })]),
           ...(subtitle ? [new Paragraph({ children: [new TextRun({ text: subtitle, size: PT(14), color: C.soft, font: headFont })] })] : [])
         ]
@@ -305,7 +320,7 @@ export async function makeDocx({ title, content, theme, cover = false, subtitle 
   } else if (cover) {
     front.push(
       // 用段前距留白，不用空段落：空段落会继承正文的 1.5 倍行距和段后距，封面会被挤到第二页
-      new Paragraph({ heading: HeadingLevel.TITLE, alignment: AlignmentType.CENTER, spacing: { before: 3400, after: 360 }, children: [new TextRun({ text: docTitle, bold: true, size: PT(typography.title?.size ?? (official ? 22 : 28)), font: titleFont, color: official ? '000000' : C.primary })] }),
+      new Paragraph({ heading: HeadingLevel.TITLE, alignment: AlignmentType.CENTER, spacing: { before: 3400, after: 360 }, children: coverTitleLines(docTitle).map((line, i) => new TextRun({ text: line, break: i ? 1 : 0, bold: true, size: PT(typography.title?.size ?? (official ? 22 : 28)), font: titleFont, color: official ? '000000' : C.primary })) }),
       ...(subtitle ? [new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 240 }, children: [new TextRun({ text: subtitle, size: PT(16), color: official ? '000000' : C.accent, font: headFont })] })] : []),
       ...(official || noRules ? [] : [new Paragraph({ alignment: AlignmentType.CENTER, border: { bottom: { style: BorderStyle.SINGLE, size: 12, color: C.accent, space: 1 } }, indent: { left: 3000, right: 3000 }, children: [] })]),
       ...(author ? [new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 4200, after: 120 }, indent: { firstLine: 0 }, children: [new TextRun({ text: author, size: PT(14), font: bodyFont })] })] : []),
@@ -335,7 +350,8 @@ export async function makeDocx({ title, content, theme, cover = false, subtitle 
   if (wantToc) {
     front.push(
       new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 240 }, children: [new TextRun({ text: '目　录', bold: true, size: PT(official ? 16 : 18), font: headFont, color: official ? '000000' : C.primary })] }),
-      new TableOfContents('目录', { hyperlink: true, headingStyleRange: '1-3' }),
+      // 标题很多的长文档目录只列到二级（4.9 万字的方案三级目录写了 5 页）
+      new TableOfContents('目录', { hyperlink: true, headingStyleRange: blocks.filter((b) => b.type === 'heading').length > 40 ? '1-2' : '1-3' }),
       new Paragraph({ children: [new PageBreak()] })
     );
   }

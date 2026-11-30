@@ -13,10 +13,15 @@
  */
 
 /** 写作过程用语：读者没参加过“讨论”，也看不到“上一稿” */
-const PROCESS_TALK = /此前(?:的)?讨论|之前(?:的)?讨论|前面讨论中|讨论中(?:已经)?(?:出现|提到|发现)|上一稿|上一版(?:方案|稿)|初稿中|本稿|审稿意见|评审意见|审查意见|审查员|被推翻的论据|用户(?:反馈|指出|要求)(?:过|中)|本节的落点|写作过程/g;
+const PROCESS_TALK =
+  /此前(?:的)?讨论|之前(?:的)?讨论|前面讨论中|讨论中(?:已经)?(?:出现|提到|发现)|上一稿|上一版(?:方案|稿)|初稿中|本稿|审稿意见|评审意见|审查意见|审查员|被推翻的论据|用户(?:反馈|指出|要求)(?:过|中)|本节的落点|写作过程/g;
 
 const headingsOf = (text) => [...String(text).matchAll(/^(#{1,6})\s+(.+?)\s*$/gm)].map((m) => ({ level: m[1].length, text: m[2].trim(), index: m.index }));
-const snippet = (text, index, size = 40) => String(text).slice(Math.max(0, index - size / 2), index + size).replace(/\s+/g, ' ').trim();
+const snippet = (text, index, size = 40) =>
+  String(text)
+    .slice(Math.max(0, index - size / 2), index + size)
+    .replace(/\s+/g, ' ')
+    .trim();
 
 export function processTalk(text) {
   const hits = [];
@@ -28,7 +33,9 @@ export function processTalk(text) {
 }
 
 export function landingHeadings(text) {
-  return headingsOf(text).filter((h) => /落点/.test(h.text)).map((h) => h.text);
+  return headingsOf(text)
+    .filter((h) => /落点/.test(h.text))
+    .map((h) => h.text);
 }
 
 /**
@@ -81,7 +88,9 @@ export function danglingRefs(text) {
 
 /** 同一句话（≥12字）或同一个引号里的说法（≥6字）全文出现 3 次以上 */
 export function repeats(text, min = 3) {
-  const body = String(text).replace(/^#{1,6}\s.*$/gm, '').replace(/^\s*\|.*\|\s*$/gm, '');
+  const body = String(text)
+    .replace(/^#{1,6}\s.*$/gm, '')
+    .replace(/^\s*\|.*\|\s*$/gm, '');
   if (body.replace(/\s/g, '').length < DECISION_MIN_CHARS) return []; // 短文里一句话说三遍多半是有意强调
   const counts = new Map();
   const bump = (key) => counts.set(key, (counts.get(key) || 0) + 1);
@@ -90,7 +99,11 @@ export function repeats(text, min = 3) {
     if (s.length >= 12 && s.length <= 120) bump(s);
   }
   for (const m of body.matchAll(/[“"「]([^”"」\n]{6,40})[”"」]/g)) bump(m[1].trim());
-  return [...counts.entries()].filter(([, n]) => n >= min).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([phrase, times]) => ({ phrase: phrase.slice(0, 60), times }));
+  return [...counts.entries()]
+    .filter(([, n]) => n >= min)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([phrase, times]) => ({ phrase: phrase.slice(0, 60), times }));
 }
 
 /** 方案、规划、立项类：给要拍板的人看 */
@@ -98,13 +111,18 @@ export const DECISION_DOCUMENT = /建设方案|实施方案|可行性|立项|项
 /** 正文至少这么多字才核对决策者问题 */
 export const DECISION_MIN_CHARS = 1500;
 /** 需要资质或许可的行业 */
-const REGULATED = /股票|证券|基金|期货|投顾|荐股|理财|保险|贷款|支付|银行|金融|医疗|医院|药|诊疗|教育培训|网约车|食品|危化|征信|彩票|游戏|直播|出版|数据出境|个人信息/;
+const REGULATED =
+  /股票|证券|基金|期货|投顾|荐股|理财|保险|贷款|支付|银行|金融|医疗|医院|药|诊疗|教育培训|网约车|食品|危化|征信|彩票|游戏|直播|出版|数据出境|个人信息/;
 
 const QUESTIONS = [
   // 只写“预算、工期待确认”不算回答：要有金额或人月，要有几个月 / 几周（2026-11-30 未央那份通篇“待确认”）
   { key: 'cost', ask: '花多少钱', test: /\d+(?:\.\d+)?\s*(?:[-–—～~至]\s*\d+(?:\.\d+)?\s*)?(?:万|亿)?元|\d+\s*(?:[-–—～~至]\s*\d+\s*)?人[月天日]/ },
   { key: 'time', ask: '多久做完', test: /\d+\s*(?:[-–—～~至]\s*\d+\s*)?(?:个月|周|个季度)|[一二三四五六七八九十两]+\s*(?:个月|周|个季度)/ },
-  { key: 'team', ask: '谁来做', test: /团队|人员配置|分工|岗位|负责人|牵头|人力|角色/ },
+  {
+    key: 'team',
+    ask: '谁来做',
+    test: /团队|人员配置|分工|岗位|牵头|[0-9一二三四五六七八九十两]+\s*(?:[-–—～~至]\s*[0-9一二三四五六七八九十]+\s*)?(?:人|名)(?:团队|的团队|左右)?/
+  },
   { key: 'risk', ask: '最大风险是什么', test: /风险/ },
   { key: 'stop', ask: '做不成时什么时候止损', test: /止损|退出条件|暂停条件|叫停|放行条件|不达标|未达成时|降级方案/ }
 ];
@@ -119,7 +137,8 @@ export function decisionGaps(task, text) {
   // 一两段的短文、提纲、草稿片段不要求写全预算排期（真正的方案正文至少一千五百字）
   if (body.replace(/\s/g, '').length < DECISION_MIN_CHARS) return [];
   const gaps = QUESTIONS.filter((q) => !q.test.test(body)).map(({ key, ask }) => ({ key, ask }));
-  if (REGULATED.test(String(task)) && !/资质|牌照|许可|持牌|备案|监管|合规/.test(body)) gaps.push({ key: 'license', ask: '要不要资质或许可（这个行业受监管）' });
+  if (REGULATED.test(String(task)) && !/资质|牌照|许可|持牌|备案|监管|合规/.test(body))
+    gaps.push({ key: 'license', ask: '要不要资质或许可（这个行业受监管）' });
   return gaps;
 }
 
@@ -134,7 +153,9 @@ export function decisionGuide(task, { words = 0, sections = false } = {}) {
     REGULATED.test(String(task)) ? '这个行业受监管：要不要资质或许可、走哪条合规路径，放在前面单独讲清楚，不放到最后一笔带过。' : '',
     words ? '' : '用户没指定篇幅：正文控制在一万到一万五千字；数据表结构、接口字段、规则参数这类工程细节放进文末附录，正文只讲结论和关键设计。',
     '术语第一次出现用一句话解释；不用只有写作者自己懂的内部说法。'
-  ].filter(Boolean).join('');
+  ]
+    .filter(Boolean)
+    .join('');
 }
 
 /** 默认篇幅：方案类没指定字数时按 1.2 万字起草（原来不设上限，分节各自写满，一份写到 4 万字） */
@@ -147,14 +168,53 @@ export const DEFAULT_DECISION_WORDS = 12000;
 export function manuscriptIssues(task, text) {
   const issues = [];
   const talk = processTalk(text);
-  if (talk.length) issues.push({ severity: 'must_fix', location: talk.map((x) => x.quote).join(' / ').slice(0, 300), problem: `正文提到了写作或讨论过程（${[...new Set(talk.map((x) => x.phrase))].join('、')}），读者没参加过这些讨论`, fix: '把这些句子改成直接陈述事实或要求，去掉“此前讨论中”“上一稿”“评审意见”等说法；被否定的说法不要当反例反复引用' });
+  if (talk.length)
+    issues.push({
+      severity: 'must_fix',
+      location: talk
+        .map((x) => x.quote)
+        .join(' / ')
+        .slice(0, 300),
+      problem: `正文提到了写作或讨论过程（${[...new Set(talk.map((x) => x.phrase))].join('、')}），读者没参加过这些讨论`,
+      fix: '把这些句子改成直接陈述事实或要求，去掉“此前讨论中”“上一稿”“评审意见”等说法；被否定的说法不要当反例反复引用'
+    });
   const landing = landingHeadings(text);
-  if (landing.length) issues.push({ severity: 'must_fix', location: landing.join('、').slice(0, 300), problem: '标题里出现“落点”：这是写法要求，不是给读者看的标题', fix: '删掉这个小标题，把内容并入本节结尾的结论句，或换成说明内容的标题' });
+  if (landing.length)
+    issues.push({
+      severity: 'must_fix',
+      location: landing.join('、').slice(0, 300),
+      problem: '标题里出现“落点”：这是写法要求，不是给读者看的标题',
+      fix: '删掉这个小标题，把内容并入本节结尾的结论句，或换成说明内容的标题'
+    });
   const refs = danglingRefs(text);
-  if (refs.length) issues.push({ severity: 'must_fix', location: refs.map((x) => x.quote).join(' / ').slice(0, 300), problem: `引用了不存在的章节：${refs.map((x) => x.ref).join('、')}`, fix: '改成引用真实存在的章节；要引用的内容没写的，在本处直接写清楚，不留悬空引用' });
+  if (refs.length)
+    issues.push({
+      severity: 'must_fix',
+      location: refs
+        .map((x) => x.quote)
+        .join(' / ')
+        .slice(0, 300),
+      problem: `引用了不存在的章节：${refs.map((x) => x.ref).join('、')}`,
+      fix: '改成引用真实存在的章节；要引用的内容没写的，在本处直接写清楚，不留悬空引用'
+    });
   const dup = repeats(text);
-  if (dup.length) issues.push({ severity: 'must_fix', location: dup.map((x) => `“${x.phrase}”×${x.times}`).join('；').slice(0, 300), problem: '同一句话或同一个例子在全文反复出现', fix: '只在最相关的一处展开，其他地方删掉或用一句话带过' });
+  if (dup.length)
+    issues.push({
+      severity: 'must_fix',
+      location: dup
+        .map((x) => `“${x.phrase}”×${x.times}`)
+        .join('；')
+        .slice(0, 300),
+      problem: '同一句话或同一个例子在全文反复出现',
+      fix: '只在最相关的一处展开，其他地方删掉或用一句话带过'
+    });
   const gaps = decisionGaps(task, text);
-  if (gaps.length) issues.push({ severity: 'must_fix', location: '全文', problem: `方案没回答决策者必问的问题：${gaps.map((g) => g.ask).join('、')}`, fix: '在合适的章节补上（钱给测算口径和区间，没有数据写清假设，不编数字；时间给阶段和里程碑；团队给角色分工；止损给可检验的条件）' });
+  if (gaps.length)
+    issues.push({
+      severity: 'must_fix',
+      location: '全文',
+      problem: `方案没回答决策者必问的问题：${gaps.map((g) => g.ask).join('、')}`,
+      fix: '在合适的章节补上（钱给测算口径和区间，没有数据写清假设，不编数字；时间给阶段和里程碑；团队给角色分工；止损给可检验的条件）'
+    });
   return issues;
 }

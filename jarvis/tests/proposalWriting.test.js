@@ -1,0 +1,140 @@
+import { describe, it, expect } from 'vitest';
+import {
+  processTalk, landingHeadings, sectionIds, danglingRefs, repeats, decisionGaps, decisionGuide, manuscriptIssues, DECISION_MIN_CHARS, DEFAULT_DECISION_WORDS
+} from '../src/app/doc/manuscriptChecks.js';
+import { detectRole, hedges, hedgeIssue, roleGuide } from '../src/app/doc/writingRoles.js';
+import { WRITING_RULES } from '../src/app/doc/workflowPolicy.js';
+import { planDigest } from '../src/app/doc/documentWorkflow.js';
+import { createWorkflowStore } from '../src/app/doc/workflowStore.js';
+import { PROCESS_FILE } from '../src/agent/taskFileReceipts.js';
+import { boldNumberedHeadings, parseDoc } from '../src/agent/docModel.js';
+import { coverTitleLines } from '../src/agent/docxWriter.js';
+import { planDocument } from '../src/agent/documentPlan.js';
+import { METHOD } from '../src/agent/writingGuide.js';
+
+// 2026-11-30 用户对比两份“股票交易平台建设方案”：未央那份 4.9 万字、像接口规格书、没有预算排期团队资质、
+// 漏进“此前讨论”、“本节的落点”当标题、引用不存在的第 12 节、同一个例子说 5 遍、首页整块绿色、2.2.1 掉标题样式、文件空间一堆 state json
+const filler = (n) => '平台按日频行情计算候选股并留存来源与时间，'.repeat(n);
+const longBody = (extra = '') => `# A股交易推荐平台建设方案\n\n## 1 结论与建议\n\n${filler(30)}${extra}\n\n## 2 总体架构\n\n### 2.1 分层\n\n${filler(30)}\n\n## 3 风险\n\n${filler(30)}`;
+
+describe('成稿检查：程序数得出来的问题', () => {
+  it('写作 / 讨论过程漏进正文', () => {
+    const hits = processTalk('此前讨论中已经出现过没有来源的说法。上一稿里写错了。按评审意见改。');
+    expect(hits.map((h) => h.phrase)).toEqual(['此前讨论', '上一稿', '评审意见']);
+    expect(processTalk('平台每日收盘后计算。')).toEqual([]);
+  });
+
+  it('“落点”写成了标题', () => {
+    expect(landingHeadings('## 1 结论\n\n### 1.3 本节的落点\n\n正文')).toEqual(['1.3 本节的落点']);
+    expect(landingHeadings('## 1 结论\n\n这一段的落点是先做第一阶段。')).toEqual([]);
+  });
+
+  it('悬空引用：标题自带编号和按层级推出的编号都认；第 12 节不存在就报', () => {
+    const md = '# 方案\n\n## 1 结论\n\n见第 12 节测算口径。详见 2.1。以 3.5 为准。按 3 个阶段推进。\n\n## 2 架构\n\n### 2.1 分层\n\n正文';
+    expect([...sectionIds(md).ids]).toEqual(expect.arrayContaining(['1', '2', '2.1']));
+    expect(danglingRefs(md).map((r) => r.ref)).toEqual(['12', '3.5']);
+    expect(danglingRefs('# 方案\n\n## 一、背景\n\n见第十二章。\n\n## 二、建设\n\n正文').map((r) => r.ref)).toEqual(['12']);
+    expect(danglingRefs('没有标题的短文，见第 3 节。')).toEqual([]);
+  });
+
+  it('重复：同一句话、同一个引号里的例子 3 次以上；短文不查', () => {
+    const quoted = '这类“早盘半小时成交额折算全天”的口径不可靠。';
+    const r = repeats(longBody(quoted + quoted + quoted));
+    expect(r.some((x) => x.phrase === '早盘半小时成交额折算全天' && x.times === 3)).toBe(true);
+    expect(repeats(quoted + quoted + quoted)).toEqual([]);
+  });
+
+  it('方案缺决策者必问的问题：要有金额、工期、团队、风险、止损；受监管行业要讲资质；“待确认”不算回答', () => {
+    const vague = longBody('预算、工期、人力仍标“待确认”，待决策者提供后填入。');
+    const gaps = decisionGaps('写一个股票交易平台建设方案', vague).map((g) => g.key);
+    expect(gaps).toEqual(expect.arrayContaining(['cost', 'time', 'team', 'risk', 'stop', 'license'])); // 风险只出现在标题里也不算
+    const full = longBody('首年投入约 200–320 万元，4–5 人团队，9–13 个月分三个阶段，主要风险是合规，未达成时止损，走持牌合作的资质路径。');
+    expect(decisionGaps('写一个股票交易平台建设方案', full)).toEqual([]);
+    expect(decisionGaps('写一篇读书笔记', vague)).toEqual([]); // 不是方案不查
+    expect(decisionGaps('写一个建设方案', '短短一段')).toEqual([]); // 短稿不查
+    expect(DECISION_MIN_CHARS).toBe(1500);
+  });
+
+  it('全部问题汇成必须修改的审查意见', () => {
+    const md = `${longBody('此前讨论中出现过问题。见第 12 节。')}\n\n### 3.1 本节的落点\n\n正文`;
+    const issues = manuscriptIssues('股票交易平台建设方案', md);
+    expect(issues.every((i) => i.severity === 'must_fix')).toBe(true);
+    expect(issues.map((i) => i.problem).join('\n')).toMatch(/讨论过程[\s\S]*落点[\s\S]*不存在的章节[\s\S]*决策者/);
+  });
+});
+
+describe('写作规则', () => {
+  it('“建设方案 / 可行性 / 立项”给决策层看；技术方案、详细设计才给技术负责人', () => {
+    expect(detectRole('写一个股票交易平台建设方案')).toBe('proposal');
+    expect(detectRole('写一份智慧园区可行性研究报告')).toBe('proposal');
+    expect(detectRole('写一份海洋渔业宽带卫星组网的技术方案')).toBe('solution');
+    expect(detectRole('数据中台详细设计')).toBe('solution');
+    expect(roleGuide('proposal')).toMatch(/决策层/);
+    expect(roleGuide('proposal')).toMatch(/估算区间/);
+  });
+
+  it('推辞话：补上“待决策者填入”“设计初值”等说法；门槛封顶 8 处，不被篇幅稀释', () => {
+    expect(hedges('金额待决策者提供后填入；采用设计初值；不保证收益').length).toBe(3);
+    const long = '正文'.repeat(25000) + '另行确认。'.repeat(10); // 5 万字、10 处
+    expect(hedgeIssue('proposal', long)).not.toBeNull();
+  });
+
+  it('规则写明：估算要给区间、正文不提讨论过程、只引用真实章节；落点不当标题', () => {
+    expect(WRITING_RULES).toMatch(/估算区间/);
+    expect(WRITING_RULES).toMatch(/此前讨论/);
+    expect(WRITING_RULES).toMatch(/真实存在的章节/);
+    expect(METHOD).toMatch(/不要写成“本节的落点”/);
+  });
+
+  it('方案类指引：执行摘要、五个问题、默认篇幅；分节起草时摘要只由第一节写', () => {
+    expect(decisionGuide('股票交易平台建设方案')).toMatch(/执行摘要[\s\S]*花多少钱[\s\S]*一万到一万五千字/);
+    expect(decisionGuide('股票交易平台建设方案')).toMatch(/资质或许可/);
+    expect(decisionGuide('股票交易平台建设方案', { words: 3000 })).not.toMatch(/一万到一万五千字/);
+    expect(decisionGuide('股票交易平台建设方案', { sections: true })).toMatch(/只由第一节负责/);
+    expect(decisionGuide('写一封感谢信')).toBe('');
+    expect(DEFAULT_DECISION_WORDS).toBe(12000);
+  });
+
+  it('分节起草给每节的底稿要点是精简短句，并要求只在相关章节展开', () => {
+    const digest = planDigest({ brief: { purpose: '给决策层', requirements: ['电子秤自动称重'], facts: [], assumptions: [], unknowns: [], direction: '先试点' }, scenarios: { normal: ['称重交付'], exceptions: ['复称留痕'], settlement: [], acceptance: ['不重复记账'], structure: [] } });
+    expect(digest).toMatch(/只在和本节相关时展开/);
+    expect(digest).toContain('复称留痕');
+    expect(digest).not.toContain('{"brief"');
+  });
+});
+
+describe('排版与文件', () => {
+  it('“建设方案”不再套森林绿：项目建议书配方改用商务蓝', () => {
+    const plan = planDocument({ format: 'docx', task: '写一个股票交易平台建设方案' });
+    expect(plan.templateId).toBe('word-proposal');
+    expect(plan.theme).toBe('business');
+  });
+
+  it('封面长标题按语义断行，不让最后一个字单独掉下去', () => {
+    expect(coverTitleLines('A股股票交易推荐平台建设方案')).toEqual(['A股股票交易推荐平台', '建设方案']);
+    expect(coverTitleLines('水产养殖数字化建设方案')).toEqual(['水产养殖数字化建设方案']);
+    expect(coverTitleLines('一二三四五六七八九十一二三四五六七').every((l) => l.length >= 8)).toBe(true);
+  });
+
+  it('整行加粗的“**2.2.1 标题**”在上一级是真标题时改成下一级标题（进目录、有样式）', () => {
+    const md = '## 2 需求\n\n### 2.2 硬约束\n\n**2.2.1 证据链约束：数字只能由程序产生**\n\n正文\n\n**9.9.9 孤立加粗**';
+    expect(boldNumberedHeadings(md)).toContain('#### 2.2.1 证据链约束：数字只能由程序产生');
+    expect(boldNumberedHeadings(md)).toContain('**9.9.9 孤立加粗**');
+    expect(parseDoc(md).some((b) => b.type === 'heading' && b.level === 4)).toBe(true);
+  });
+
+  it('文档流程的阶段进度：只留最新一份，不当成果列出来', async () => {
+    expect(PROCESS_FILE.test('文档流程/abc/state-3-x.json')).toBe(true);
+    const files = new Map();
+    const workspace = {
+      list: async (prefix) => [...files.keys()].filter((p) => p.startsWith(prefix + '/')).map((path) => ({ path })),
+      write: async (path, text) => { files.set(path, text); return { path }; },
+      removeVirtual: async (path) => { files.delete(path); }
+    };
+    const store = createWorkflowStore({ documentWorkspace: workspace }, { checkpoint: async () => {} });
+    const state = { id: 't', folder: '文档流程/t', phase: 'new', saves: 0 };
+    for (let i = 0; i < 5; i++) await store.save(state);
+    expect([...files.keys()]).toEqual([state.stateFile]);
+    expect(state.stateFile).toMatch(/^文档流程\/t\/state-5-/);
+  });
+});
