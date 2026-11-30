@@ -29,7 +29,7 @@ import { followUpSuggestions, interruptionMark } from '../core/suggest.js';
 import { savePending, clearPending } from '../core/pendingTask.js';
 import { runRemote } from '../core/serverClient.js';
 import { serverObservationActions, serverTaskMayBeRunning } from '../core/serverConnection.js';
-import { HEDGE_MS } from '../agent/hedgedRequest.js';
+import { hedgeFor } from '../agent/hedgedRequest.js';
 import { createTaskKeeper } from '../mobile/backgroundTasks.js';
 import { noteAction } from '../mobile/renderDiagnostics.js';
 import { createToolTiming } from './toolTiming.js';
@@ -489,7 +489,7 @@ export function createTurn(app) {
           ? []
           : capabilityUpgradeRoutes(app.llmConfig, (cfg) => createAdapter(cfg, { gateway: app.gateway }), { provider: route.cfg.provider, model }),
         fallbacks,
-        hedgeMs: app.llmConfig.hedgeBackup === false ? 0 : HEDGE_MS,
+        hedgeMs: app.llmConfig.hedgeBackup === false ? 0 : hedgeFor(effort),
         modelNote: modelNote(app.llmConfig, { provider: route.cfg.provider, model }),
         describeImages: sight?.describe,
         visionLabel: sight?.label,

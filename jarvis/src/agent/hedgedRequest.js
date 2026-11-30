@@ -4,6 +4,9 @@
  * 写文档、做 PPT 这类要先在后台写很久的任务不用它（由调用方判断）。
  */
 export const HEDGE_MS = 10_000;
+/** 日常对话（不让模型深想）主模型几秒就该出字：5 秒没反应就同时问备用模型。要深想的仍等 10 秒，免得白白多花一份钱 */
+export const QUICK_HEDGE_MS = 5_000;
+export const hedgeFor = (effort) => (effort === 'low' ? QUICK_HEDGE_MS : HEDGE_MS);
 
 /**
  * @param {object} o

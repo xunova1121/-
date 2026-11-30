@@ -55,3 +55,20 @@ describe('工具按需加载：带图、生成图片不再一次带上全部常�
     expect(taskToolCore({}, '核对架构', { strict: true })).toBe(CORE);
   });
 });
+
+describe('“其他可用工具”清单只写短标签（2026-11-30 手机 + DeepSeek 提速）', () => {
+  it('每个工具都有看得懂的短标签，整份清单比原来（每行 40 字）短一半左右', async () => {
+    const { shortLabel } = await import('../src/agent/toolLoader.js');
+    for (const t of tools) {
+      const label = shortLabel(t.description, t.name);
+      expect(label.length, t.name).toBeGreaterThan(0);
+      expect(label.length, t.name).toBeLessThanOrEqual(20); // 手写标签允许稍长
+      expect(label, t.name).not.toMatch(/^【/);
+    }
+    expect(shortLabel('数字定案：几个来源对同一指标给了不同的数时')).toBe('数字定案');
+    expect(shortLabel('', 'make_poster')).toBe('做海报、宣传单、封面');
+    const loader = createToolLoader(tools, { core: taskToolCore({}, '帮我写一段发给客户的回访微信', {}) });
+    const old = loader.hint().split('\n').slice(1).map((line) => line.split('：')[0]).map((n) => n.slice(2)).map((n) => `- ${n}：${String(tools.find((t) => t.name === n)?.description ?? '').split(/[。\n]/)[0].slice(0, 40)}`).join('\n');
+    expect(loader.hint().length).toBeLessThan(old.length * 0.7);
+  });
+});

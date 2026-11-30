@@ -31,6 +31,28 @@ export const CORE = new Set([
 ]);
 
 const firstSentence = (d) => String(d ?? '').split(/[。\n]/)[0].slice(0, 40);
+/**
+ * 系统提示里“其他可用工具”只写一个短标签：说明开头有“数字定案：…”这类标题就用标题，否则取第一小句（最多 16 字）。
+ * 原来每行 40 字、70 多行合计约 4 千字，每一轮都要发（2026-11-30 手机连云服务器 + DeepSeek 提速）；
+ * 要用时 tool_search 返回的仍是完整的第一句。
+ */
+// 说明开头是用法细节、截出来看不懂的，手写标签
+const LABELS = {
+  make_poster: '做海报、宣传单、封面', create_visual_demo: '交互演示页、数据大屏', create_diagram: '画图示（关系、结构等）', create_flowchart: '画流程图',
+  export_diagram: '导出已确认的图', render_diagram: '把SVG源文件转成图片', build_architecture: '做架构图（政企总体架构等）', create_architecture_package: '交付整套架构图',
+  verify_numbers: '确定性计算（货款、日期等）', delete_conversations: '删除对话', restore_file: '恢复回收站里的文件', prepare_file_trash: '把文件移到回收站',
+  read_document_structure: '读Word/PPT/Excel结构', edit_office_document: '改已有Word/PPT/Excel', edit_spreadsheet: '改已有Excel的格子', write_professional_document: '重要方案、研究报告、决策PPT',
+  generate_task_brief: '重要文档先提要求', check_document: '复查Office文件', get_document_template: '查内置文档模板', run_javascript: '运行 JavaScript',
+  get_today_news: '当天新闻', show_image: '在对话里显示图片', check_search_terms: '检查搜索词', recall: '查长期记忆和过往对话'
+};
+
+export function shortLabel(d, name = '') {
+  if (LABELS[name]) return LABELS[name];
+  const first = firstSentence(d).replace(/^【[^】]*】/, '');
+  const title = first.match(/^([^：:，,（(]{1,10})[：:]/);
+  if (title) return title[1].trim();
+  return first.split(/[，,；;（(：:]/)[0].trim().slice(0, 16);
+}
 
 /** 中文按字、英文按词的简单相关度 */
 function score(tool, query) {
@@ -120,7 +142,7 @@ export function createToolLoader(tools, { limit = LIMIT, defer = null, core = CO
       if (!deferredMode) return '';
       const rest = deferred();
       if (!rest.length) return '';
-      return `## 其他可用工具（需要时先用 tool_search 加载说明再调用）\n${rest.map((t) => `- ${t.name}：${firstSentence(t.description)}`).join('\n')}`;
+      return `## 其他可用工具（需要时先用 tool_search 加载说明再调用）\n${rest.map((t) => `- ${t.name}：${shortLabel(t.description, t.name)}`).join('\n')}`;
     },
     isActive: (name) => active.has(name)
   };

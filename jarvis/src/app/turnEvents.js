@@ -145,6 +145,8 @@ export function createTurnEvents(app) {
         st.outMarked = false;
       } else if (e.type === 'tool_progress') {
         cards.get(e.id)?.progress(e.text);
+        // 没有工具卡片的进度（核对答案、备用模型）：显示在回答气泡的状态行
+        if (!cards.has(e.id)) bubble.status?.(e.text);
         app.hud.think(`  ${e.text}`, 'sub');
         app.setTask('processing', e.text.slice(0, 30));
       } else if (e.type === 'tool_end') {

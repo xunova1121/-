@@ -30,7 +30,7 @@ import { ocrLine, recognizeText } from '../src/llm/ocr.js';
 import { projectExecutionTool } from './projectExecution.mjs';
 import { renderOffice } from './officeRender.mjs';
 import { createTaskTiming } from '../shared/taskTiming.js';
-import { HEDGE_MS } from '../src/agent/hedgedRequest.js';
+import { hedgeFor } from '../src/agent/hedgedRequest.js';
 import { createHash } from 'node:crypto';
 import { createDocumentReviewer } from '../src/llm/documentReviewer.js';
 import { checkpointEvent, checkpointNeedsReview, checkpointRecoveryText, isReadOnlyTool } from '../shared/taskCheckpoint.js';
@@ -438,7 +438,7 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
     try {
       // 智能体配置里写了步骤：按工作流逐步执行（每步仍走 runAgent，见 workflowRun.js）
       const r = await (agent?.profile?.steps?.length ? runWorkflow : runAgent)({
-        adapter, model, fallbacks, lookupPreferences: () => taskLookup.preferences(), lookupModel: createLookupModel(cfg, value => { const picked = makeAdapter(value); return { ...picked, adapter: evaluationAdapter(picked.adapter) }; }), lookupAnswerModel: createLookupAnswerModel(cfg, value => { const picked = makeAdapter(value); return { ...picked, adapter: evaluationAdapter(picked.adapter) }; }), maxSteps: policy.maxSteps, maxTotalSteps: policy.maxTotalSteps, codeWork, ...sight(cfg, task), hedgeMs: cfg.hedgeBackup === false ? 0 : HEDGE_MS, modelNote: modelNote(cfg, { provider: route.cfg.provider, model }),
+        adapter, model, fallbacks, lookupPreferences: () => taskLookup.preferences(), lookupModel: createLookupModel(cfg, value => { const picked = makeAdapter(value); return { ...picked, adapter: evaluationAdapter(picked.adapter) }; }), lookupAnswerModel: createLookupAnswerModel(cfg, value => { const picked = makeAdapter(value); return { ...picked, adapter: evaluationAdapter(picked.adapter) }; }), maxSteps: policy.maxSteps, maxTotalSteps: policy.maxTotalSteps, codeWork, ...sight(cfg, task), hedgeMs: cfg.hedgeBackup === false ? 0 : hedgeFor(effortFor(kind, task.text, cfg)), modelNote: modelNote(cfg, { provider: route.cfg.provider, model }),
         history: unsummarized(history, session.summary).map(({ role, content }) => ({ role, content })),
         userText: task.resumeFrom ? task.text+'\n\n'+checkpointRecoveryText(task.resumeFrom) : task.text, requirementText: taskIntent.requirementText, taskIntent, capabilityRoutes, images: task.images, agent,
         // 日常闲聊少想一点（首字更快）；要查证、分析、算结果的不省

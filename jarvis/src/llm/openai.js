@@ -230,6 +230,11 @@ export function createOpenAIAdapter({ deepseekSuite = false, deepseekWeb = false
 const noTierModels = new Set(); // 不认 service_tier 的型号：去掉后不再带
 const noRouteSort = new Set(); // 不认 provider.sort 的接口地址+型号：去掉后不再带
 const noUsageModels = new Set(); // 不认 stream_options 的中转站+型号：去掉后不再带
+const noThinkOff = new Set(); // 不认“关思考”参数的接口地址+型号：去掉后不再带
+/** 默认会先思考的混合模型：日常对话关掉思考，首字快很多（reasoning_effort 这些服务商多半不认） */
+export const HYBRID_THINKING = /deepseek|qwen|qwq|glm|zhipu|bigmodel|doubao|volces|seed|kimi|moonshot|hunyuan/i;
+/** 关思考的两种写法：DeepSeek / 智谱 / 豆包认 thinking，千问认 enable_thinking（同 2026-11-27 未央2 实测通过的做法） */
+export const THINK_OFF = { thinking: { type: 'disabled' }, enable_thinking: false };
 function createOnce({ deepseekSuite, deepseekWeb, baseURL, apiKey, headers = {}, serviceTier = '', routeSort = '' }) {
   return {
     async stream({ signal: outer, ...req }) {
@@ -252,6 +257,8 @@ function createOnce({ deepseekSuite, deepseekWeb, baseURL, apiKey, headers = {},
         ...(titled && { title: { enabled: true } }),
         ...(moderated && { safety_check: { level: 'high' } }),
         ...(native && { thinking: { type: webMode === 'deep' ? 'enabled' : 'disabled' }, tools: deepseekWebTools(webMode) }),
+        // 日常对话（effort=low）：混合思考模型先关掉思考再答（2026-11-30 手机连云服务器 + DeepSeek 提速）
+        ...(useThinkOff && THINK_OFF),
         ...(withTools && tools?.length && { tools: toOpenAITools(tools) }),
         // 思考强度：日常对话让推理模型少想一点，首字快很多（不支持的模型会报错，自动去掉重试）
         ...(withEffort && { reasoning_effort: effort }),
@@ -268,6 +275,7 @@ function createOnce({ deepseekSuite, deepseekWeb, baseURL, apiKey, headers = {},
     let useUsage = !noUsageModels.has(baseURL + '|' + model);
     let useTools = !noToolModels.has(model);
     let useEffort = Boolean(effort) && !noEffortModels.has(model);
+    let useThinkOff = effort === 'low' && !native && !/reasoner|thinking|qwq/i.test(model) && HYBRID_THINKING.test(`${model} ${baseURL}`) && !noThinkOff.has(baseURL + '|' + model);
     let res = await guard.race(send(useTools, useEffort));
     for (let retry = 0; retry < 3 && res.status === 400; retry++) {
       const detail = await res.clone().text().catch(() => '');
@@ -280,6 +288,9 @@ function createOnce({ deepseekSuite, deepseekWeb, baseURL, apiKey, headers = {},
       } else if (useTier && /service_tier|service tier/i.test(detail)) {
         noTierModels.add(model);
         useTier = false;
+      } else if (useThinkOff && /thinking|enable_thinking/i.test(detail)) {
+        noThinkOff.add(baseURL + '|' + model);
+        useThinkOff = false;
       } else if (useEffort && /reasoning_effort|reasoning effort|unsupported parameter|unknown parameter|unrecognized/i.test(detail)) {
         noEffortModels.add(model);
         useEffort = false;

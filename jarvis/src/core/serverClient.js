@@ -81,6 +81,8 @@ export const STREAM_FIRST_MS = 6000;
 /** 唤醒连接的最短间隔 */
 const WARM_GAP_MS = 30_000;
 export const QUICK_READ_MS = 5000;
+/** 边收边显示失败后，隔多久再试一次（原来 24 小时） */
+export const STREAM_RETRY_MS = 10 * 60_000;
 
 export function createServerClient({ base, token = '', fetchImpl = (...a) => globalThis.fetch(...a), timeoutMs = 20000 }) {
   const root = normalizeUrl(base);
@@ -207,15 +209,23 @@ export function createServerClient({ base, token = '', fetchImpl = (...a) => glo
   let warmedAt = -Infinity, warming = null;
   // 流式连接失败的设备改用分批响应，按已有游标续接；旧服务器仍可返回普通 SSE。
   const streamKey = `jarvis.server.noStream:${root}`;
-  let streaming = true;
-  try { streaming = !(Number(globalThis.localStorage?.getItem(streamKey)) > Date.now() - 86_400_000); } catch { /* 读不了就照常试 */ }
+  // 原来一次失败记 24 小时：手机进电梯断一次，一整天回复都一顿一顿的（2026-11-30 用户反馈手机连云服务器慢）。
+  // 现在 10 分钟后、或网络恢复时重新试边收边显示；还不通会再次退回分批响应，不丢内容。
+  let failedAt = 0;
+  try { failedAt = Number(globalThis.localStorage?.getItem(streamKey)) || 0; } catch { /* 读不了就照常试 */ }
+  let streaming = !(failedAt > Date.now() - STREAM_RETRY_MS);
+  try { globalThis.addEventListener?.('online', () => { streaming = true; }); } catch { /* 没有窗口事件（服务器、测试）就只按时间 */ }
   return {
-    get streaming() { return streaming; },
+    get streaming() {
+      if (!streaming && Date.now() - failedAt >= STREAM_RETRY_MS) streaming = true;
+      return streaming;
+    },
     /** 边收边显示这次没收到东西：之后改用分批响应（返回 true 表示刚切换） */
     streamFailed() {
       if (!streaming) return false;
       streaming = false;
-      try { globalThis.localStorage?.setItem(streamKey, String(Date.now())); } catch { /* 存不了就只管这次 */ }
+      failedAt = Date.now();
+      try { globalThis.localStorage?.setItem(streamKey, String(failedAt)); } catch { /* 存不了就只管这次 */ }
       return true;
     },
     base: root,

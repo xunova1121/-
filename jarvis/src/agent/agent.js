@@ -287,6 +287,9 @@ export function trimComputerScreenshots(messages,keep=2) {
   for(const m of screens.slice(0,-2)) { try { const receipt=JSON.parse(m.content); delete receipt.screen; m.content=JSON.stringify({...receipt,note:'旧手机屏幕已移除，请用最新屏幕编号操作'}); } catch { /* 非结构化报错保持原文 */ } }
 }
 
+/** 答案扣住核对时显示的进度（2026-11-30：用户觉得手机上回复慢，其实是答案已写出、在核对） */
+export const HOLD_NOTE = '答案已写出，正在核对数字和要求，马上显示…';
+
 async function runAgentLoop({ adapter, model, history, userText, images = [], tools, emit, signal, maxSteps = 16, maxTotalSteps = null, codeWork = null, context, approve, sessionId = null, effort, summary = null, requirements = null, requirementText = userText, timeBudgetMs, now = Date.now, depth = 0, quiet = false, isolated = false, fallbacks = [], inbox = null, voice = false, light = false, checkpoint = null, onTaskUpdate = null, lookupDeadline = false, lookupControl = null, computerTask = false, describeImages = null, visionLabel = '看图模型', readImageText = null, modelNote = '', hedgeMs = 0, lookupModel = null, lookupAnswerModel = null, retrievalText = null, lookupPreferences = null, lookupClassifier = null, taskIntent = null, capabilityRoutes = [], agent = null }) {
   // 智能体对话：工具只在原有范围里收窄，用户选择附加到本轮要求（见 agentTurn.js）
   if (agent?.profile) { tools = narrowAgentTools(tools, agent.profile); requirementText = withAgentRequirement(requirementText, agent); }
@@ -648,7 +651,13 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
       const { text, hint } = stripper.push(fragment);
       if (hint) emit({type:'emotion',value:hint});
       if (!text) return;
-      if (holding) { request.clearSearchTimer(); held += text; return; }
+      if (holding) {
+        request.clearSearchTimer();
+        // 答案先写完、核对过才显示（数字、天气、新闻等，规则见 executionReview.guardsAnswer）：告诉用户在干什么，不干挂“思考中”
+        if (!held && !selectingTrash) emit({ type: 'tool_progress', id: 'answer-check', text: HOLD_NOTE });
+        held += text;
+        return;
+      }
       const visible = repositoryStream.push(text);
       if (visible) showText(visible);
     };
