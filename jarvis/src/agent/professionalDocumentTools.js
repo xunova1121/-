@@ -124,9 +124,9 @@ export function createProfessionalDocumentTools(ctx) {
           theme: args.theme,
           style: args.style || savedState.input.style,
           sheet_style: args.sheet_style || savedState.input.sheetStyle,
-          // 方案、立项类 Word / PDF 默认加封面（用户明确不要时 cover=false）
+          // 方案、立项类 Word / PDF 默认加封面与自动目录（用户明确不要时传 cover=false / toc='no'）
           cover: args.cover ?? (DECISION_DOCUMENT.test(savedState.input.task) && ['docx', 'pdf'].includes(savedState.input.format) ? true : undefined),
-          toc: args.toc || 'no'
+          toc: args.toc ?? (DECISION_DOCUMENT.test(savedState.input.task) && ['docx', 'pdf'].includes(savedState.input.format) ? 'auto' : 'no')
         },
         { ...execution, requestText: formattingTask }
       );

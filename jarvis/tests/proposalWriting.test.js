@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
-  processTalk, landingHeadings, sectionIds, danglingRefs, repeats, decisionGaps, decisionGuide, manuscriptIssues, DECISION_MIN_CHARS, DEFAULT_DECISION_WORDS
+  processTalk, landingHeadings, sectionIds, danglingRefs, repeats, decisionGaps, decisionGuide, manuscriptIssues,
+  longParagraphs, tableCount, specJargonCount, DECISION_MIN_CHARS, DEFAULT_DECISION_WORDS
 } from '../src/app/doc/manuscriptChecks.js';
 import { detectRole, hedges, hedgeIssue, roleGuide } from '../src/app/doc/writingRoles.js';
 import { WRITING_RULES } from '../src/app/doc/workflowPolicy.js';
-import { planDigest } from '../src/app/doc/documentWorkflow.js';
+import { planDigest, groupOutlineBlocks } from '../src/app/doc/documentWorkflow.js';
 import { createWorkflowStore } from '../src/app/doc/workflowStore.js';
 import { PROCESS_FILE } from '../src/agent/taskFileReceipts.js';
 import { boldNumberedHeadings, parseDoc } from '../src/agent/docModel.js';
@@ -55,6 +56,28 @@ describe('成稿检查：程序数得出来的问题', () => {
     expect(DECISION_MIN_CHARS).toBe(1500);
   });
 
+  it('决策问题防误放行：交易金额/回测月数/合规团队/止损幅度/泛谈合规都不算回答了预算排期团队止损牌照', () => {
+    const deceptive = longBody('单笔交易 5000 元，按近 3 个月历史回测，由合规团队审核技术放行条件和个股止损幅度，严格遵守监管合规要求。');
+    const gaps = decisionGaps('写一个股票交易推荐平台建设方案', deceptive).map((g) => g.key);
+    expect(gaps).toEqual(expect.arrayContaining(['cost', 'time', 'team', 'stop', 'license']));
+  });
+
+  it('可读性门禁：抓文字墙、表海和正文堆砌字段接口，附录里的工程明细豁免', () => {
+    const wallPara = '这是一段用于测试阅读体验的超长文字墙，用来模拟一段里塞满层层嵌套从句、字段和解释而完全不分段的难读写法。'.repeat(8);
+    const wallDoc = `# 方案\n\n## 一、背景\n\n${Array.from({ length: 9 }, () => wallPara).join('\n\n')}`;
+    expect(longParagraphs(wallDoc).length).toBe(9);
+    const tbl = '| 列一 | 列二 |\n| --- | --- |\n| 值一 | 值二 |';
+    const tblDoc = `# 方案\n\n${Array.from({ length: 24 }, (_, i) => `## 节${i + 1}\n\n${tbl}`).join('\n\n')}`;
+    expect(tableCount(tblDoc)).toBe(24);
+    const jargonDoc = `# A股平台建设方案\n\n## 一、设计\n\n${filler(160)}${'字段与接口同事务写表结构与状态码。'.repeat(10)}`;
+    expect(specJargonCount('A股股票交易推荐平台建设方案', jargonDoc)).toBeGreaterThanOrEqual(30);
+    // 工程明细放到文末附录里，不误报
+    const withAppendix = `# A股平台建设方案\n\n## 一、业务判断\n\n${filler(160)}\n\n## 附录：字段与接口清单\n\n${'字段与接口同事务写表结构与状态码。'.repeat(15)}`;
+    expect(specJargonCount('A股股票交易推荐平台建设方案', withAppendix)).toBe(0);
+    // 纯技术详细设计允许谈字段和接口
+    expect(specJargonCount('数据中台详细设计', jargonDoc)).toBe(0);
+  });
+
   it('全部问题汇成必须修改的审查意见', () => {
     const md = `${longBody('此前讨论中出现过问题。见第 12 节。')}\n\n### 3.1 本节的落点\n\n正文`;
     const issues = manuscriptIssues('股票交易平台建设方案', md);
@@ -64,8 +87,10 @@ describe('成稿检查：程序数得出来的问题', () => {
 });
 
 describe('写作规则', () => {
-  it('“建设方案 / 可行性 / 立项”给决策层看；技术方案、详细设计才给技术负责人', () => {
+  it('“建设方案 / 可行性 / 立项”给决策层看（即使同时提架构设计/技术路线）；纯技术方案、详细设计才给技术负责人', () => {
     expect(detectRole('写一个股票交易平台建设方案')).toBe('proposal');
+    expect(detectRole('写一份A股股票交易推荐平台建设方案，含架构设计和技术路线')).toBe('proposal');
+    expect(detectRole('企业AI中台建设方案与总体设计')).toBe('proposal');
     expect(detectRole('写一份智慧园区可行性研究报告')).toBe('proposal');
     expect(detectRole('写一份海洋渔业宽带卫星组网的技术方案')).toBe('solution');
     expect(detectRole('数据中台详细设计')).toBe('solution');
@@ -79,20 +104,33 @@ describe('写作规则', () => {
     expect(hedgeIssue('proposal', long)).not.toBeNull();
   });
 
-  it('规则写明：估算要给区间、正文不提讨论过程、只引用真实章节；落点不当标题', () => {
+  it('规则写明：估算要给区间、正文不提讨论过程、只引用真实章节；落点不当标题、短段扫读与克制用表', () => {
     expect(WRITING_RULES).toMatch(/估算区间/);
     expect(WRITING_RULES).toMatch(/此前讨论/);
     expect(WRITING_RULES).toMatch(/真实存在的章节/);
     expect(METHOD).toMatch(/不要写成“本节的落点”/);
+    expect(METHOD).toMatch(/50–120 字/);
+    expect(METHOD).toMatch(/加粗/);
+    expect(METHOD).toMatch(/不超过 15 张/);
   });
 
   it('方案类指引：执行摘要、五个问题、默认篇幅；分节起草时摘要只由第一节写', () => {
     expect(decisionGuide('股票交易平台建设方案')).toMatch(/执行摘要[\s\S]*花多少钱[\s\S]*一万到一万五千字/);
     expect(decisionGuide('股票交易平台建设方案')).toMatch(/资质或许可/);
+    expect(decisionGuide('股票交易平台建设方案')).toMatch(/引用块/);
     expect(decisionGuide('股票交易平台建设方案', { words: 3000 })).not.toMatch(/一万到一万五千字/);
     expect(decisionGuide('股票交易平台建设方案', { sections: true })).toMatch(/只由第一节负责/);
     expect(decisionGuide('写一封感谢信')).toBe('');
     expect(DEFAULT_DECISION_WORDS).toBe(12000);
+  });
+
+  it('过碎章节归并：超过 6 节的常规方案合并成 5 个连贯大块，≤5 节保持不变', () => {
+    const ten = Array.from({ length: 10 }, (_, i) => ({ heading: `第${i + 1}章`, points: [`要点${i + 1}`] }));
+    const merged = groupOutlineBlocks(ten, 5);
+    expect(merged).toHaveLength(5);
+    expect(merged[0].heading).toBe('第1章');
+    expect(merged[0].points.join(' ')).toContain('第2章');
+    expect(groupOutlineBlocks(ten.slice(0, 5), 5)).toHaveLength(5);
   });
 
   it('分节起草给每节的底稿要点是精简短句，并要求只在相关章节展开', () => {

@@ -174,14 +174,27 @@ export async function makeDocx({ title, content, theme, cover = false, subtitle 
     if (b.alt) out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 160 }, children: [new TextRun({ text: `图 ${imageCount}  ${b.alt}`, size: PT(bodySize - 1.5), color: official ? '000000' : '595959' })] }));
   }
 
-  function listBlock(b, out, depth = 0) {
+  const quoteCardStyle = () => ({
+    indent: { left: 360 },
+    border: { left: { style: BorderStyle.SINGLE, size: 18, color: official ? '808080' : C.accent, space: 8 } },
+    shading: { type: ShadingType.CLEAR, fill: official ? 'FFFFFF' : C.soft, color: 'auto' },
+    spacing: { before: 40, after: 60 }
+  });
+
+  function listBlock(b, out, depth = 0, { inQuote = false } = {}) {
     const ref = b.ordered ? 'jarvis-ordered' : 'jarvis-bullets';
     const instance = b.ordered ? ++numberingInstance : 0;
+    const q = inQuote ? quoteCardStyle() : {};
     for (const it of b.items) {
-      out.push(new Paragraph({ children: runs(it.inlines), numbering: { reference: ref, level: Math.min(depth, 8), ...(b.ordered && { instance }) }, spacing: { after: 60 } }));
+      out.push(new Paragraph({
+        children: runs(it.inlines, inQuote ? { color: '404040' } : {}),
+        numbering: { reference: ref, level: Math.min(depth, 8), ...(b.ordered && { instance }) },
+        ...q,
+        spacing: { before: inQuote ? 40 : 0, after: 60 }
+      }));
       for (const c of it.children) {
-        if (c.type === 'list') listBlock(c, out, depth + 1);
-        else if (c.type === 'paragraph') out.push(new Paragraph({ children: runs(c.inlines), indent: { left: 420 * (depth + 1) }, spacing: { after: 60 } }));
+        if (c.type === 'list') listBlock(c, out, depth + 1, { inQuote });
+        else if (c.type === 'paragraph') out.push(new Paragraph({ children: runs(c.inlines, inQuote ? { color: '404040' } : {}), ...q, indent: { left: (inQuote ? 360 : 0) + 420 * (depth + 1) }, spacing: { after: 60 } }));
       }
     }
   }
@@ -243,6 +256,10 @@ export async function makeDocx({ title, content, theme, cover = false, subtitle 
     for (const b of bs) {
       switch (b.type) {
         case 'heading': {
+          if (inQuote) {
+            out.push(new Paragraph({ ...quoteCardStyle(), spacing: { before: 80, after: 60 }, children: runs(b.inlines, { bold: true, color: official ? '000000' : C.primary, font: headFont }) }));
+            break;
+          }
           const l = level(b.level);
           out.push(new Paragraph({ heading: HL[Math.min(l, 6) - 1], children: runs(b.inlines) }));
           break;
@@ -264,10 +281,10 @@ export async function makeDocx({ title, content, theme, cover = false, subtitle 
             break;
           }
           out.push(inQuote
-            ? new Paragraph({ children: runs(b.inlines, { color: '404040' }), indent: { left: 360 }, border: { left: { style: BorderStyle.SINGLE, size: 18, color: official ? '808080' : C.accent, space: 8 } }, shading: { type: ShadingType.CLEAR, fill: official ? 'FFFFFF' : C.soft, color: 'auto' }, spacing: { before: 60, after: 60 } })
+            ? new Paragraph({ children: runs(b.inlines, { color: '404040' }), ...quoteCardStyle(), spacing: { before: 60, after: 60 } })
             : body(b.inlines));
           break;
-        case 'list': listBlock(b, out); break;
+        case 'list': listBlock(b, out, 0, { inQuote }); break;
         case 'table': out.push(tableBlock(b), new Paragraph({ spacing: { after: 120 }, children: [] })); break;
         case 'code':
           for (const [i, line] of b.text.split('\n').entries()) {
@@ -350,8 +367,8 @@ export async function makeDocx({ title, content, theme, cover = false, subtitle 
   if (wantToc) {
     front.push(
       new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 240 }, children: [new TextRun({ text: '目　录', bold: true, size: PT(official ? 16 : 18), font: headFont, color: official ? '000000' : C.primary })] }),
-      // 标题很多的长文档目录只列到二级（4.9 万字的方案三级目录写了 5 页）
-      new TableOfContents('目录', { hyperlink: true, headingStyleRange: blocks.filter((b) => b.type === 'heading').length > 40 ? '1-2' : '1-3' }),
+      // 方案类或标题较多的长文档目录只列到二级，控制在 1 页内方便扫读
+      new TableOfContents('目录', { hyperlink: true, headingStyleRange: K === 'proposal' || blocks.filter((b) => b.type === 'heading').length > 25 ? '1-2' : '1-3' }),
       new Paragraph({ children: [new PageBreak()] })
     );
   }

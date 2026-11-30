@@ -35,5 +35,16 @@ describe('Word 按文种排', () => {
     const coverPart = doc.slice(0, doc.indexOf('<w:sectPr'));
     expect(coverPart).toContain('建设方案');
     expect(coverPart).not.toMatch(/w:fill="1F3A5F"/);
+    // 方案目录只列到二级（1-2）
+    expect(doc).toMatch(/TOC [^<]*\\o (?:&quot;|")1-2(?:&quot;|")/);
+  });
+
+  it('执行摘要引用块含标题与列表时整块带左侧竖线和淡底纹卡片样式', async () => {
+    const md = '# 建设方案\n\n> ### 执行摘要\n>\n> 核心结论：先试点再推广。\n>\n> - 首年投入：200–320 万元\n> - 周期：9–13 个月\n\n## 一、背景\n\n正文内容。';
+    const r = await generate('docx', { title: '建设方案', content: md, kind: 'proposal', theme: 'business' });
+    const doc = await xml(r.blob);
+    // 引用块中的标题、段落和列表项都带有左侧竖线（w:left）和淡底纹（w:shd）
+    expect(doc).toMatch(/<w:pBdr>[\s\S]*?<w:left[^>]*>[\s\S]*?<w:shd[^>]*>[\s\S]*?执行摘要/);
+    expect(doc).toMatch(/<w:pBdr>[\s\S]*?<w:left[^>]*>[\s\S]*?<w:shd[^>]*>[\s\S]*?首年投入：200–320 万元/);
   });
 });

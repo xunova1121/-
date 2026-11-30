@@ -158,18 +158,45 @@ function createAsk(app, state, execution, save) {
   };
 }
 
+/**
+ * 把过碎的章节合并成连贯大块：10 个小节并行各写各的，既慢又容易车轱辘重复；
+ * 常规篇幅（≤1.5 万字）超过 6 节时按顺序归并成 5 个大块，每块内连贯写出各子章（2026-11-30）。
+ */
+export function groupOutlineBlocks(sections, maxBlocks = 5) {
+  if (!Array.isArray(sections) || sections.length <= maxBlocks) return sections || [];
+  const out = [];
+  const size = Math.ceil(sections.length / maxBlocks);
+  for (let i = 0; i < sections.length; i += size) {
+    const group = sections.slice(i, i + size);
+    if (group.length === 1) {
+      out.push(group[0]);
+      continue;
+    }
+    const mergedPoints = group.flatMap((g, idx) => {
+      const prefix = idx === 0 ? '' : `衔接子章「${g.heading}」（另起 ## 标题连贯展开）：`;
+      return g.points.length ? g.points.map((p) => prefix + p) : [prefix ? `${prefix}按大纲展开` : g.heading];
+    });
+    out.push({ heading: group[0].heading, points: mergedPoints });
+  }
+  return out;
+}
+
 /** 长文（Word / PDF / 网页 / Markdown）按推演出的章节分节写：整篇一次写完，长方案在时限内写不完、写不深 */
 function sectionOutline(state) {
   const structure = state.plan?.scenarios?.structure || [];
+  const budget = documentWordBudget(state.input.task);
   // 约两千字的短方案仍做底稿/审查，但整篇起草，避免逐节重复展开。
-  if (documentWordBudget(state.input.task).compact) return null;
+  if (budget.compact) return null;
   if (state.depth !== 'expert' || !['docx', 'pdf', 'md', 'html'].includes(state.input.format) || structure.length < 3) return null;
-  return structure.slice(0, 10).map((item) => {
+  const parsed = structure.slice(0, 10).map((item) => {
     const text = String(item).trim();
     const cut = text.search(/[：:]/);
     const heading = (cut > 0 && cut <= 30 ? text.slice(0, cut) : text.slice(0, 30)).trim();
     return { heading, points: cut > 0 ? [text.slice(cut + 1).trim()].filter(Boolean) : [] };
   });
+  // 用户没要求超长篇（>1.5 万字）且超过 6 节时，合并为 5 个连贯大块（保留 ≤6 节的原有粒度）
+  if ((!budget.target || budget.target <= 15000) && parsed.length > 6) return groupOutlineBlocks(parsed, 5);
+  return parsed;
 }
 
 /**
@@ -218,7 +245,7 @@ async function draftBySections(state, outline, ask, execution) {
   const budget = documentWordBudget(state.input.task).target;
   // 方案类没指定字数：按 1.2 万字分给各节（原来不设上限，十节各自写满，一份写到 4 万字）
   const words = budget || (DECISION_DOCUMENT.test(state.input.task) ? DEFAULT_DECISION_WORDS : 0);
-  const task = `${state.input.task}\n\n${planDigest(state.plan)}\n\n${WRITING_RULES}${decisionGuide(state.input.task, { words: budget, sections: true })}每节写深写透，先给明确建议，再用流程、数据和可验证场景支撑。${roleGuide(state.input.role)}`;
+  const task = `${state.input.task}\n\n${planDigest(state.plan)}\n\n${WRITING_RULES}${decisionGuide(state.input.task, { words: budget, sections: true })}先给明确建议，用真实场景、数据和对比讲透关键判断，短段为主，克制用表。${roleGuide(state.input.role)}`;
   // 每节的模型调用照样计数、扣预算、可停止；单节最多 4 分钟
   const llm = ({ system, prompt }) => ask('drafting', { system, prompt }, { timeoutMs: 240000 });
   const r = await writeLongDocument({
@@ -242,8 +269,8 @@ async function draftDocument(state, ask, execution) {
   const text = await ask(
     'drafting',
     {
-      system: `你是专业文档撰稿人${ROLES[state.input.role] ? `，这篇以${ROLES[state.input.role].name}的身份写` : ''}，先给明确建议，用流程和可验证场景支撑。${WRITING_RULES}${roleGuide(state.input.role)}${decisionGuide(state.input.task, { words: documentWordBudget(state.input.task).target })}只输出交付正文，不附底稿或内部分析。`,
-      prompt: `格式：${state.input.format}，输出适合现有Office生成器的Markdown（Excel输出分工作表的Markdown表格，公式用=开头；PPT用##分页面，观点标题、每页简洁）。\n用户原始要求：${state.input.task}\n用户材料：${state.input.material}\n${state.plan ? '任务底稿与业务推演：' + JSON.stringify(state.plan) : '这是简单任务，直接完成，不扩成冗长报告。'}\n保持精简且足够深入，不增加未经要求的封面、声明或重复免责声明。`
+      system: `你是专业文档撰稿人${ROLES[state.input.role] ? `，这篇以${ROLES[state.input.role].name}的身份写` : ''}，先给明确建议，用真实场景和对比讲透关键判断，短段为主，克制用表。${WRITING_RULES}${roleGuide(state.input.role)}${decisionGuide(state.input.task, { words: documentWordBudget(state.input.task).target })}只输出交付正文，不附底稿或内部分析。`,
+      prompt: `格式：${state.input.format}，输出适合现有Office生成器的Markdown（Excel输出分工作表的Markdown表格，公式用=开头；PPT用##分页面，观点标题、每页简洁）。\n用户原始要求：${state.input.task}\n用户材料：${state.input.material}\n${state.plan ? planDigest(state.plan) : '这是简单任务，直接完成，不扩成冗长报告。'}\n保持精简且足够深入，不增加未经要求的封面、声明或重复免责声明。`
     },
     { timeoutMs: 240000 }
   );

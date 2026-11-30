@@ -108,23 +108,41 @@ export function repeats(text, min = 3) {
 
 /** 方案、规划、立项类：给要拍板的人看 */
 export const DECISION_DOCUMENT = /建设方案|实施方案|可行性|立项|项目方案|规划方案|总体方案|解决方案|平台方案|系统方案|商业计划|项目建议书|投资方案/;
+/** 偏商业/立项决策的方案（不含纯技术/详细设计）：正文不应堆成字段接口规格书 */
+const PROPOSAL_FOCUS = /建设方案|平台方案|项目方案|总体方案|规划方案|可行性|立项|商业计划|项目建议书|投资方案/;
 /** 正文至少这么多字才核对决策者问题 */
 export const DECISION_MIN_CHARS = 1500;
+/** 可读性门禁（文字墙、工程黑话）起查字数：避开短稿和测试替身 */
+export const READABILITY_MIN_CHARS = 3000;
 /** 需要资质或许可的行业 */
 const REGULATED =
   /股票|证券|基金|期货|投顾|荐股|理财|保险|贷款|支付|银行|金融|医疗|医院|药|诊疗|教育培训|网约车|食品|危化|征信|彩票|游戏|直播|出版|数据出境|个人信息/;
 
+const sentencesOf = (text) =>
+  String(text)
+    .split(/[。！？!?\n；;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+const hasSentenceMatch = (sentences, a, b = null) => sentences.some((s) => a.test(s) && (!b || b.test(s)));
+
+const COST_TOPIC = /预算|投入|成本|费用|报价|投资|资金|经费|开销|首年|年均/;
+const COST_NUM = /\d+(?:\.\d+)?\s*(?:[-–—～~至]\s*\d+(?:\.\d+)?\s*)?(?:万|亿)?元|\d+\s*(?:[-–—～~至]\s*\d+\s*)?人[月天日]/;
+const TIME_TOPIC = /工期|周期|排期|阶段|里程碑|上线|交付|MVP|建设期|开发期|试运行|分[二两三四五\d]期/i;
+const TIME_NUM = /\d+\s*(?:[-–—～~至]\s*\d+\s*)?(?:个月|周|个季度)|[一二三四五六七八九十两]+\s*(?:个月|周|个季度)/;
+const TEAM_SPEC =
+  /(?:[0-9一二三四五六七八九十两]+\s*(?:[-–—～~至]\s*[0-9一二三四五六七八九十两]+\s*)?(?:人|名)\s*(?:团队|的团队|左右|核心|开发|专职|配置|工程|研发))|(?:人员配置|团队配置|核心岗位|岗位分工|角色分工|专职人员)/;
+// 项目级止损/退出：排除“放行条件”“止损幅度”（股票交易指标不是项目止损线）
+const STOP_PROJECT =
+  /止损线|项目止损|止损条件|退出条件|暂停条件|叫停|暂停投入|预算砍半|砍半|降级方案|降级预案|中止项目|终止条件|(?:未达成|不达标)时[^，。；\n]{0,6}止损/;
+
 const QUESTIONS = [
-  // 只写“预算、工期待确认”不算回答：要有金额或人月，要有几个月 / 几周（2026-11-30 未央那份通篇“待确认”）
-  { key: 'cost', ask: '花多少钱', test: /\d+(?:\.\d+)?\s*(?:[-–—～~至]\s*\d+(?:\.\d+)?\s*)?(?:万|亿)?元|\d+\s*(?:[-–—～~至]\s*\d+\s*)?人[月天日]/ },
-  { key: 'time', ask: '多久做完', test: /\d+\s*(?:[-–—～~至]\s*\d+\s*)?(?:个月|周|个季度)|[一二三四五六七八九十两]+\s*(?:个月|周|个季度)/ },
-  {
-    key: 'team',
-    ask: '谁来做',
-    test: /团队|人员配置|分工|岗位|牵头|[0-9一二三四五六七八九十两]+\s*(?:[-–—～~至]\s*[0-9一二三四五六七八九十]+\s*)?(?:人|名)(?:团队|的团队|左右)?/
-  },
-  { key: 'risk', ask: '最大风险是什么', test: /风险/ },
-  { key: 'stop', ask: '做不成时什么时候止损', test: /止损|退出条件|暂停条件|叫停|放行条件|不达标|未达成时|降级方案/ }
+  // 2026-11-30 校准：必须同句带主题词与量级，防止“单笔 5000 元 / 3 个月回测 / 合规团队 / 止损幅度 / 放行条件”误放行
+  { key: 'cost', ask: '花多少钱', check: (_body, sents) => hasSentenceMatch(sents, COST_TOPIC, COST_NUM) },
+  { key: 'time', ask: '多久做完', check: (_body, sents) => hasSentenceMatch(sents, TIME_TOPIC, TIME_NUM) },
+  { key: 'team', ask: '谁来做', check: (_body, sents) => hasSentenceMatch(sents, TEAM_SPEC) },
+  { key: 'risk', ask: '最大风险是什么', check: (body) => /风险/.test(body) },
+  { key: 'stop', ask: '做不成时什么时候止损', check: (body) => STOP_PROJECT.test(body) }
 ];
 
 /**
@@ -136,23 +154,68 @@ export function decisionGaps(task, text) {
   const body = String(text).replace(/^#{1,6}\s.*$/gm, '');
   // 一两段的短文、提纲、草稿片段不要求写全预算排期（真正的方案正文至少一千五百字）
   if (body.replace(/\s/g, '').length < DECISION_MIN_CHARS) return [];
-  const gaps = QUESTIONS.filter((q) => !q.test.test(body)).map(({ key, ask }) => ({ key, ask }));
-  if (REGULATED.test(String(task)) && !/资质|牌照|许可|持牌|备案|监管|合规/.test(body))
-    gaps.push({ key: 'license', ask: '要不要资质或许可（这个行业受监管）' });
+  const sents = sentencesOf(body);
+  const gaps = QUESTIONS.filter((q) => !q.check(body, sents)).map(({ key, ask }) => ({ key, ask }));
+  // 受监管行业必须明确讲资质/牌照/许可/持牌/备案，只喊宽泛的“监管”“合规”不算回答
+  if (REGULATED.test(String(task)) && !/资质|牌照|许可|持牌|备案|批文/.test(body)) gaps.push({ key: 'license', ask: '要不要资质或许可（这个行业受监管）' });
   return gaps;
 }
 
-/** 写给起草人：方案类文档要回答的问题、默认篇幅、开头和附录（不规定章节顺序） */
+/** 文字墙检查：单段超过 180 字的正文段（排除标题、表格、引用、列表、代码块） */
+export function longParagraphs(text, limit = 180) {
+  const clean = String(text ?? '').replace(/```[\s\S]*?```/g, '');
+  if (clean.replace(/\s/g, '').length < READABILITY_MIN_CHARS) return [];
+  const hits = [];
+  for (const block of clean.split(/\n{2,}/)) {
+    const t = block.trim();
+    if (!t || /^(?:#{1,6}\s|\||>|[-*+]\s|\d+[.、]\s)/.test(t)) continue;
+    const len = t.replace(/\s/g, '').length;
+    if (len >= limit) hits.push({ len, quote: t.replace(/\s+/g, ' ').slice(0, 48) });
+  }
+  return hits;
+}
+
+/** 表格泛滥检查：统计 Markdown 表格张数 */
+export function tableCount(text) {
+  const lines = String(text ?? '')
+    .replace(/```[\s\S]*?```/g, '')
+    .split('\n');
+  let count = 0;
+  let inTable = false;
+  for (let i = 0; i < lines.length; i++) {
+    const isRow = /^\s*\|.+\|\s*$/.test(lines[i]);
+    if (isRow && !inTable && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] || '')) {
+      count++;
+      inTable = true;
+    } else if (!isRow) {
+      inTable = false;
+    }
+  }
+  return count;
+}
+
+/** 工程黑话跑偏检查：面向决策层的建设方案正文（不含文末附录）堆砌字段/接口/事务等底层规格词 */
+export function specJargonCount(task, text) {
+  if (!PROPOSAL_FOCUS.test(String(task))) return 0;
+  const full = String(text ?? '');
+  if (full.replace(/\s/g, '').length < READABILITY_MIN_CHARS) return 0;
+  // 附录里放字段、接口明细是合理做法，只查正文部分
+  const appendixAt = full.search(/^#{1,3}\s*.*附录/m);
+  const mainBody = appendixAt >= 0 ? full.slice(0, appendixAt) : full;
+  return (mainBody.match(/字段|接口|同事务|状态码|表结构|主键|外键|入参|出参/g) ?? []).length;
+}
+
+/** 写给起草人：方案类文档要回答的问题、阅读习惯、默认篇幅、开头和附录（不规定章节顺序） */
 export function decisionGuide(task, { words = 0, sections = false } = {}) {
   if (!DECISION_DOCUMENT.test(String(task))) return '';
   return [
     sections
-      ? '这是给要拍板的人看的方案：执行摘要只由第一节负责（结论、要花多少钱、多久做完、最大风险、需要拍板的事），其他节不重复写摘要。'
-      : '这是给要拍板的人看的方案：开头先写一页内的执行摘要（结论、要花多少钱、多久做完、最大风险、需要拍板的事）。',
-    '正文章节按读者的判断组织，但下面几个问题必须有明确答案：花多少钱（给出测算口径和区间，没有数据写清假设，不编数字）、多久做完（阶段和里程碑）、谁来做（团队和分工）、最大风险和应对、做不成时什么时候止损。',
-    REGULATED.test(String(task)) ? '这个行业受监管：要不要资质或许可、走哪条合规路径，放在前面单独讲清楚，不放到最后一笔带过。' : '',
+      ? '这是给要拍板的人看的方案：执行摘要只由第一节负责，开头用 Markdown 引用块（> ...，250–350 字）写明核心结论、要花多少钱、多久做完、团队配置、最大风险与止损线，其他节不重复写摘要。'
+      : '这是给要拍板的人看的方案：开头先用 Markdown 引用块（> ...，250–350 字）写一页内的执行摘要（核心结论、要花多少钱、多久做完、团队配置、最大风险与止损线）。',
+    '正文章节按读者的追问顺序组织，抓住 1–2 个决定成败的核心问题重点展开，下面几个问题必须有明确答案：花多少钱（给出测算口径和估算区间，没有数据写清假设，不编数字）、多久做完（阶段和里程碑）、谁来做（人数与核心分工）、最大风险和应对、做不成时什么时候止损。',
+    REGULATED.test(String(task)) ? '这个行业受监管：要不要资质或许可、走哪条持牌/合规路径，放在前面单独讲清楚，不放到最后一笔带过。' : '',
     words ? '' : '用户没指定篇幅：正文控制在一万到一万五千字；数据表结构、接口字段、规则参数这类工程细节放进文末附录，正文只讲结论和关键设计。',
-    '术语第一次出现用一句话解释；不用只有写作者自己懂的内部说法。'
+    '阅读体验硬要求：二级标题尽量写成结论/观点句；短段为主（50–120 字，单段不超 180 字）；每 2–3 段加粗一句核心结论方便扫读；全篇表格控制在 10–15 张以内；术语第一次出现用一句话解释，不用只有写作者自己懂的内部黑话。'
   ]
     .filter(Boolean)
     .join('');
@@ -214,7 +277,35 @@ export function manuscriptIssues(task, text) {
       severity: 'must_fix',
       location: '全文',
       problem: `方案没回答决策者必问的问题：${gaps.map((g) => g.ask).join('、')}`,
-      fix: '在合适的章节补上（钱给测算口径和区间，没有数据写清假设，不编数字；时间给阶段和里程碑；团队给角色分工；止损给可检验的条件）'
+      fix: '在合适的章节补上（钱给测算口径和估算区间，没有数据写清假设，不编数字；时间给阶段和里程碑；团队给人数与核心分工；止损给可检验的项目级条件；受监管行业写清资质/持牌路径）'
+    });
+  const walls = longParagraphs(text);
+  if (walls.length >= 8)
+    issues.push({
+      severity: 'must_fix',
+      location: walls
+        .slice(0, 4)
+        .map((w) => `${w.quote}…(${w.len}字)`)
+        .join(' / ')
+        .slice(0, 300),
+      problem: `正文有 ${walls.length} 段超过 180 字的长文字墙，严重影响扫读`,
+      fix: '把过长段落按逻辑拆成 50–120 字的短段，每段只讲一层意思，并加粗关键结论句'
+    });
+  const tables = tableCount(text);
+  if (tables > 22)
+    issues.push({
+      severity: 'must_fix',
+      location: '全文',
+      problem: `全篇塞了 ${tables} 张表格，阅读节奏被频繁打断`,
+      fix: '把非必要的表格合并或改成 3–4 行简短列表，全篇表格控制在 15 张以内'
+    });
+  const jargon = specJargonCount(task, text);
+  if (jargon >= 25)
+    issues.push({
+      severity: 'must_fix',
+      location: '正文（非附录）',
+      problem: `决策类建设方案正文里高频出现字段/接口/事务等工程规格词（${jargon} 处），读起来像开发规格书`,
+      fix: '正文只保留业务判断与关键架构取舍，把字段清单、接口定义、状态码和规则参数移到文末附录'
     });
   return issues;
 }
