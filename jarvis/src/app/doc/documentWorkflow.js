@@ -1,7 +1,7 @@
 import { withWebDeadline } from '../../agent/retrievalBudget.js';
 import { generateTaskBrief } from './taskBrief.js';
 import { reviewDocument } from './contentReview.js';
-import { decisionGuide, DECISION_DOCUMENT, DEFAULT_DECISION_WORDS, manuscriptIssues, numberHeadings } from './manuscriptChecks.js';
+import { decisionGuide, DECISION_DOCUMENT, DEFAULT_DECISION_WORDS, manuscriptIssues, numberHeadings, obviousErrors } from './manuscriptChecks.js';
 import { reviseDocument } from './targetedRevision.js';
 import { boundedText, LIMITS, workflowError } from './workflowSchema.js';
 import { documentDepth, WRITING_RULES } from './workflowPolicy.js';
@@ -30,6 +30,8 @@ function newState(input, execution) {
     phase: 'new',
     // 只出草稿（2026-11-30 用户：没定稿的先在对话里看、改，确定后再生成 Word）：不做模型审查和复核，只跑程序检查
     draftOnly: input.draftOnly === true,
+    // pipeline=staged：Word/PDF 也走“推演→分节起草→审查”的老流程（PPT、Excel 一直用这套，测试也借它覆盖这套引擎）
+    staged: input.pipeline === 'staged',
     calls: 0,
     revisionAttempts: 0,
     timings: [],
@@ -94,7 +96,7 @@ export function createDocumentWorkflow(app) {
         state.timings = [...state.timings, { stage: 'researching', elapsedMs: state.research.elapsedMs || 0 }].slice(-(LIMITS.calls + 1));
         await save();
       }
-      if (state.phase === 'new' && state.depth === 'expert') {
+      if (state.phase === 'new' && state.depth === 'expert' && (prepareOnly || !freeWriting(state))) {
         execution.progress?.('分析任务要求与业务场景…');
         state.plan = await generateTaskBrief(state.input, ask);
         state.phase = 'planned';
@@ -108,7 +110,8 @@ export function createDocumentWorkflow(app) {
         state.phase = 'drafted';
         await save();
       }
-      if (state.draftOnly) await checkDraft(state, ask, save, execution);
+      if (freeWriting(state)) await checkObvious(state, ask, save, execution);
+      else if (state.draftOnly) await checkDraft(state, ask, save, execution);
       else if (state.depth === 'expert') await inspectAndRevise(state, ask, save, execution);
       state.phase = 'completed';
       await save();
@@ -281,7 +284,70 @@ async function draftBySections(state, outline, ask, execution) {
   return boundedText(r.markdown.replace(/^# .*\n+/, ''), LIMITS.draft, '正文', true);
 }
 
+/**
+ * Word / PDF / 网页 / Markdown：交给模型一次写完整篇，不塞写作规矩、不先推演、不拆块分头写
+ * （2026-12-01 用户：条条框框非得限制他？该怎么写交给大模型就可以了。原来每节带约 4500 字规矩、拆 5 块并行写，
+ * 写出来口气别扭、前后重复、编号各编各的）。PPT、Excel 仍走原流程。
+ */
+export function freeWriting(state) {
+  return !state.staged && ['docx', 'pdf', 'md', 'html'].includes(state.input.format);
+}
+
+const DONE_MARK = '<<<全文完>>>';
+const FREE_SYSTEM = `你是资深的文档撰稿人。按这类文档在国内的正式写法，写一份完整、可以直接交付的文档。用户材料里没有的事实不要编造，需要估算的数字说明是估算。直接输出 Markdown 正文（# 文档标题，## 章，### 节），只写文档本身，不要写解释或说明。写完后单独一行写 ${DONE_MARK}。`;
+
+/** 没写到结束标记、而且最后一句断在半截，才算被输出上限截断（模型写完忘了写标记时不白白接着写） */
+export function looksCut(text) {
+  if (String(text).includes(DONE_MARK)) return false;
+  const tail = String(text).trimEnd();
+  return Boolean(tail) && !/[。！？；：”’）)|*\]】》.!?`]$/.test(tail);
+}
+
+/** 一次写完；模型单次输出有上限，没写到结束标记就接着写（最多再接 4 次） */
+async function writeWhole(state, ask, execution) {
+  execution.progress?.('撰写全文…');
+  const material = state.input.material ? `\n\n用户提供的材料：\n${state.input.material}` : '';
+  let text = await ask('drafting', { system: FREE_SYSTEM, prompt: `用户的要求：\n${state.input.task}${material}` }, { timeoutMs: 600000 });
+  for (let round = 0; round < 4 && looksCut(text); round++) {
+    execution.progress?.('接着往下写…');
+    const headings = [...text.matchAll(/^#{1,3}\s+.+$/gm)].map((m) => m[0]).join('\n');
+    const more = await ask(
+      'drafting',
+      {
+        system: FREE_SYSTEM,
+        prompt: `用户的要求：\n${state.input.task}${material}\n\n你正在写这份文档，写到一半中断了。已经写好的标题：\n${headings}\n\n已写内容的最后一段：\n${text.slice(-3000)}\n\n从中断的地方接着往下写，不要重复已经写过的内容，不要重写文档标题。`
+      },
+      { timeoutMs: 600000 }
+    );
+    if (!more.trim()) break;
+    text += more.replace(/^```(?:markdown|md)?\s*\n/i, ''); // 截在半句：直接接上，不另起一行
+  }
+  const body = text
+    .split(DONE_MARK)[0]
+    .replace(/^```(?:markdown|md)?\s*\n/i, '')
+    .replace(/\n```\s*$/, '')
+    .trim();
+  return boundedText(body, LIMITS.draft, '正文', true);
+}
+
+/** 只查明显的错；草稿留给用户看、在对话里改，直接出文件时有明显的错才定点改一次 */
+async function checkObvious(state, ask, save, execution) {
+  const issues = obviousErrors(state.input.task, state.draft).map((issue, index) => ({ id: `CHECK-${index + 1}`, ...issue }));
+  state.review = { coverage: [], issues, outcome: issues.length ? 'needs_revision' : 'program_checked' };
+  if (issues.length && !state.draftOnly && state.revisionAttempts < 1) {
+    execution.progress?.('改正明显的错…');
+    state.revisionAttempts++;
+    await save();
+    state.draft = await reviseDocument(state.input, null, state.draft, state.review, ask, {});
+    const left = obviousErrors(state.input.task, state.draft).map((issue, index) => ({ id: `CHECK-${index + 1}`, ...issue }));
+    state.review = { coverage: [], issues: left, outcome: left.length ? 'needs_revision' : 'program_checked' };
+  }
+  state.business = state.review.outcome === 'needs_revision' ? 'needs_revision' : state.draftOnly ? 'draft_checked' : 'program_checked';
+  await save();
+}
+
 async function draftDocument(state, ask, execution) {
+  if (freeWriting(state)) return writeWhole(state, ask, execution);
   const outline = sectionOutline(state);
   if (outline) return draftBySections(state, outline, ask, execution);
   execution.progress?.('根据业务推演起草正文…');

@@ -67,7 +67,8 @@ describe('写作角色接进文档流程', () => {
 
   it('认出是给客户的：撰稿、推演、审查都带上售前角色；推辞太多程序自动要求改写，改完再复核', async () => {
     const h = harness([fixture(), hedgyDraft, review(), { edits: [{ find: hedgyDraft.slice(2, 40), replace: fixed.slice(2) }] }, review()]);
-    const result = await h.workflow.run({ task, format: 'docx' }, h.execution);
+    // 2026-12-01 起 Word 默认一次写完、不带角色口吻；角色这套仍用于 PPT 和老流程，这里显式走老流程
+    const result = await h.workflow.run({ task, format: 'docx', pipeline: 'staged' }, h.execution);
     const systems = h.prompts.map((p) => p.system);
     expect(systems[0]).toContain('【写作角色：高级售前经理】');
     expect(systems[1]).toContain('以高级售前经理的身份写');
@@ -80,7 +81,7 @@ describe('写作角色接进文档流程', () => {
 
   it('明确要内部分析口吻（role: internal）：不加角色、不查推辞话术', async () => {
     const h = harness([fixture(), hedgyDraft, review()]);
-    await h.workflow.run({ task, format: 'docx', role: 'internal', depth: 'expert' }, h.execution);
+    await h.workflow.run({ task, format: 'docx', role: 'internal', depth: 'expert', pipeline: 'staged' }, h.execution);
     expect(h.prompts.map((p) => p.system).join('\n')).not.toContain('写作角色');
     expect(h.prompts).toHaveLength(3);
   });

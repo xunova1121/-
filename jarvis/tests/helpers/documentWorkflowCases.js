@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { createDocumentWorkflow } from '../../src/app/doc/documentWorkflow.js';
+import { createDocumentWorkflow as createRawWorkflow } from '../../src/app/doc/documentWorkflow.js';
+
+// 2026-12-01 Word/PDF 默认改为“模型一次写完整篇”；这里的用例测的是推演→分节起草→审查这套引擎（PPT、Excel 仍在用），显式走老流程
+export function createDocumentWorkflow(app) {
+  const raw = createRawWorkflow(app);
+  const staged = (input) => (input?.state_file ? input : { pipeline: 'staged', ...input });
+  return { run: (input, execution, prepareOnly) => raw.run(staged(input), execution, prepareOnly), prepare: (input, execution) => raw.prepare(staged(input), execution) };
+}
 import { normalizeBrief, LIMITS } from '../../src/app/doc/workflowSchema.js';
 import { documentDepth, preserveUserRequest } from '../../src/app/doc/workflowPolicy.js';
 import { validateReview } from '../../src/app/doc/contentReview.js';

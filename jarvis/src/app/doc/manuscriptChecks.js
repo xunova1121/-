@@ -528,3 +528,88 @@ export function numberHeadings(markdown) {
     })
     .join('\n');
 }
+
+/** 没填的占位：XXX、〔待补充〕、TODO */
+export function placeholders(text) {
+  return [...new Set(String(text).match(/X{3,}|x{3,}|〔待补充〕|【待补充】|\[待补充\]|TODO/g) || [])];
+}
+
+const NUM = /(-?\d+(?:\.\d+)?)(?:\s*[–—~～-]\s*(\d+(?:\.\d+)?))?/;
+const cellRange = (cell) => {
+  const m = NUM.exec(String(cell).replace(/,/g, ''));
+  return m ? [Number(m[1]), Number(m[2] ?? m[1])] : null;
+};
+
+/** 表格里“合计/总计”行和上面各行加起来对不上（区间按下限、上限分别加） */
+export function tableTotals(text) {
+  const out = [];
+  for (const block of String(text).split(/\n(?!\|)/)) {
+    const rows = block
+      .split('\n')
+      .filter((line) => /^\s*\|/.test(line) && !/^\s*\|?\s*:?-{3,}/.test(line))
+      .map((line) =>
+        line
+          .replace(/^\s*\||\|\s*$/g, '')
+          .split('|')
+          .map((cell) => cell.trim())
+      );
+    const totalAt = rows.findIndex((row, index) => index > 0 && /^(?:\*\*)?(?:合计|总计)/.test(row[0] || ''));
+    if (totalAt < 2) continue;
+    const items = rows.slice(1, totalAt);
+    for (let col = 1; col < rows[totalAt].length; col++) {
+      const total = cellRange(rows[totalAt][col]);
+      const parts = items.map((row) => cellRange(row[col] ?? ''));
+      if (!total || parts.some((part) => !part)) continue;
+      const low = parts.reduce((sum, part) => sum + part[0], 0);
+      const high = parts.reduce((sum, part) => sum + part[1], 0);
+      const off = (a, b) => Math.abs(a - b) > Math.max(1, Math.abs(b) * 0.01);
+      if (off(low, total[0]) || off(high, total[1]))
+        out.push({
+          header: rows[0][col] || `第 ${col + 1} 列`,
+          total: rows[totalAt][col],
+          sum: low === high ? `${+low.toFixed(2)}` : `${+low.toFixed(2)}–${+high.toFixed(2)}`
+        });
+    }
+  }
+  return out;
+}
+
+/**
+ * 只查明显的错（2026-12-01 用户：条条框框非得限制他？该怎么写交给大模型）：引用不存在的章节、没填的占位、
+ * 合计对不上、同一句话写了两遍。语气、段落长短、加粗、标题怎么起一律不查，不因为这些逼模型返工。
+ */
+export function obviousErrors(task, text) {
+  const issues = [];
+  const refs = danglingRefs(text);
+  if (refs.length)
+    issues.push({
+      severity: 'must_fix',
+      location: refs.map((x) => x.ref).join('、'),
+      problem: `引用了不存在的章节：${refs.map((x) => x.ref).join('、')}`,
+      fix: '改成实际存在的章节号，或删掉这处引用'
+    });
+  const holes = placeholders(text);
+  if (holes.length)
+    issues.push({
+      severity: 'must_fix',
+      location: holes.join('、'),
+      problem: `正文里留着没填的占位：${holes.join('、')}`,
+      fix: '填上实际内容，或改写成不需要占位的说法'
+    });
+  for (const t of tableTotals(text))
+    issues.push({
+      severity: 'must_fix',
+      location: `${t.header}：合计 ${t.total}`,
+      problem: `表格“${t.header}”一列各项加起来是 ${t.sum}，合计行写的是 ${t.total}`,
+      fix: '把合计改成各项之和，或调整分项'
+    });
+  const twice = duplicateSentences(text);
+  if (twice.length)
+    issues.push({
+      severity: 'must_fix',
+      location: twice.slice(0, 3).join(' / ').slice(0, 300),
+      problem: '同一句话在正文里原样出现了两次',
+      fix: '删掉重复的一处'
+    });
+  return issues;
+}

@@ -18,8 +18,9 @@ afterEach(() => {
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
-it('真实工具组完成底稿、起草、审查及Markdown落盘，正文不在工具返回中', async () => {
-  const responses = [fixture(), draft, review()];
+// 2026-12-01 用户：条条框框别限制模型，该怎么写交给大模型——Word/PDF/Markdown 改为一次写完、程序只查明显的错，不再先推演、不再模型审查
+it('真实工具组一次写完并Markdown落盘，正文不在工具返回中', async () => {
+  const responses = [draft];
   let calls = 0;
   const tools = createTools({
     llm: async () => {
@@ -30,11 +31,11 @@ it('真实工具组完成底稿、起草、审查及Markdown落盘，正文不�
   });
   const tool = tools.find((item) => item.name === 'write_professional_document');
   const result = await tool.run({ task, format: 'md', path: '方案.md' }, { sessionId: 'document-test' });
-  expect(calls).toBe(3);
+  expect(calls).toBe(1);
   expect(await ws.readText('方案.md')).toContain('电子秤自动称重');
   expect(result).not.toContain(draft);
   const report = JSON.parse(await ws.readText('文档检查/方案-md.json'));
-  expect(report.contentReview.business).toBe('model_reviewed');
+  expect(report.contentReview.business).toBe('program_checked');
   expect(report.visual).toBe('not_checked');
   const state = JSON.parse(await ws.readText(report.contentReview.workflowFile));
   expect(state.sessionId).toBe('document-test');
@@ -52,8 +53,8 @@ it('超过材料限制直接拒绝，不静默删除要求', async () => {
   await expect(tool.run({ task, path: '方案.md', material: 'x'.repeat(48001) })).rejects.toMatchObject({ code: 'DOCUMENT_INPUT' });
 });
 
-it('生成器失败后恢复已审查正文，不再次调用模型，并能明确选择Word模板', async () => {
-  const responses = [fixture(), draft, review()];
+it('生成器失败后恢复已写好的正文，不再次调用模型，并能明确选择Word模板', async () => {
+  const responses = [draft];
   let calls = 0;
   const tool = createTools({
     llm: async () => {
@@ -72,7 +73,7 @@ it('生成器失败后恢复已审查正文，不再次调用模型，并能明�
     stateFile = error.stateFile;
   }
   await tool.run({ state_file: stateFile, path: '恢复方案.docx', template: 'none' }, { sessionId: 'recover-generator' });
-  expect(calls).toBe(3);
+  expect(calls).toBe(1);
   expect((await ws.readBlob('恢复方案.docx')).size).toBeGreaterThan(1000);
 });
 

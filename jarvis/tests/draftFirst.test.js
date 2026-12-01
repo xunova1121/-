@@ -23,15 +23,16 @@ const toolWith = (responses, counter) => createTools({
 }).find((t) => t.name === 'write_professional_document');
 
 describe('方案先出草稿，定稿后再生成 Word', () => {
-  it('默认先出草稿：只做底稿和起草（不做模型审查和复核），存成 草稿/xx.md，不生成 Word；回执里有概述、提纲和下一步', async () => {
+  // 2026-12-01 起一次写完整篇，不再先推演底稿：只调用 1 次模型
+  it('默认先出草稿：一次写完（不推演、不做模型审查），存成 草稿/xx.md，不生成 Word；回执里有概述、提纲和下一步', async () => {
     const counter = { calls: 0 };
-    const tool = toolWith([fixture(), draft], counter);
+    const tool = toolWith([draft], counter);
     const out = await tool.run({ task, format: 'docx', path: '称重平台方案.docx', research: false }, { sessionId: 'draft-1' });
     expect(out).toMatch(/^草稿已写好，存为 草稿\/称重平台方案\.md/);
     expect(out).toMatch(/首年投入约 80–120 万元/);
     expect(out).toMatch(/二、项目背景/);
     expect(out).toMatch(/stage=final/);
-    expect(counter.calls).toBe(2); // 底稿 + 起草；原来还要审查、修订、复核
+    expect(counter.calls).toBe(1); // 原来是底稿 + 起草 + 审查、修订、复核
     expect(await ws.readText('草稿/称重平台方案.md')).toContain('对接银行结算');
     expect(await ws.exists('称重平台方案.docx')).toBe(false);
   });
@@ -70,12 +71,12 @@ describe('方案类文档不能绕开专业流程', () => {
 
   it('模型自写方案正文用 create_document 打包：改交专业流程先出草稿，不直接出 Word', async () => {
     const counter = { calls: 0 };
-    const responses = [fixture(), draft];
+    const responses = [draft];
     const tool = createTools({ llm: async () => { counter.calls++; const v = responses.shift(); return typeof v === 'string' ? v : JSON.stringify(v); } }).find((t) => t.name === 'create_document');
     const out = await tool.run({ format: 'docx', path: '资产平台建设方案.docx', title: '资产平台建设方案', content: body, requirements: '资产平台建设方案，10页以内' }, { sessionId: 'bypass-1', rawRequestText: '按照你的建议写，篇幅10页以内' });
     expect(out).toMatch(/专业流程/);
     expect(out).toMatch(/草稿已写好/);
-    expect(counter.calls).toBe(2);
+    expect(counter.calls).toBe(1);
     expect(await ws.exists('资产平台建设方案.docx')).toBe(false);
   });
 
@@ -97,19 +98,51 @@ describe('方案类文档不能绕开专业流程', () => {
 describe('草稿判断只看用户原话，草稿阶段不自动修订', () => {
   it('模型 task 里写了“生成Word”，用户原话只是“写吧”：仍先出草稿', async () => {
     const counter = { calls: 0 };
-    const tool = toolWith([fixture(), draft], counter);
+    const tool = toolWith([draft], counter);
     const out = await tool.run({ task: `${task}，重新生成Word文档`, format: 'docx', path: '方案二.docx', research: false }, { sessionId: 'draft-3', rawRequestText: '写吧' });
     expect(out).toMatch(/^草稿已写好/);
-    expect(counter.calls).toBe(2);
+    expect(counter.calls).toBe(1);
   });
 
   it('草稿有必须改的问题：不再调用模型修订，问题列进回执', async () => {
     const counter = { calls: 0 };
-    const bad = draft + '\n\n## 四、需要拍板的事项\n\n按写作要求，全文控制在 10 页以内。';
-    const tool = toolWith([fixture(), bad], counter);
+    // 2026-12-01 起程序只查明显的错（占位没填、合计对不上、引用不存在的章节、整句重复）
+    const bad = draft + '\n\n## 四、投资估算\n\n| 科目 | 金额（万元） |\n|---|---|\n| 软件 | 50 |\n| 实施 | 40 |\n| 合计 | 120 |\n\n责任单位为 XXX。';
+    const tool = toolWith([bad], counter);
     const out = await tool.run({ task, format: 'docx', path: '方案三.docx', research: false }, { sessionId: 'draft-4', rawRequestText: task });
-    expect(counter.calls).toBe(2);
+    expect(counter.calls).toBe(1);
     expect(out).toMatch(/程序检查要改的地方/);
+    expect(out).toMatch(/合计行写的是 120/);
+    expect(out).toMatch(/XXX/);
+  });
+});
+
+describe('一次写完整篇', () => {
+  it('模型单次输出被截断（没有结束标记、最后一句断在半截）才接着写；写完忘了标记不白白多调', async () => {
+    const counter = { calls: 0 };
+    const head = '# 资产平台建设方案\n\n## 一、项目概述\n\n为解决资产账实不符问题，拟建设全生命周期管理平台，平台建成后';
+    const tail = '可实现资产从购置入账到报废核销的全过程记录。\n\n## 二、项目背景\n\n集团资产分散在各下属单位。\n<<<全文完>>>';
+    const tool = toolWith([head, tail], counter);
+    const out = await tool.run({ task: '做一份资产平台的建设方案', format: 'docx', path: '续写方案.docx', research: false }, { sessionId: 'whole-1', rawRequestText: '做一份资产平台的建设方案' });
+    expect(counter.calls).toBe(2);
+    const text = await ws.readText('草稿/续写方案.md');
+    expect(text).toContain('平台建成后可实现资产从购置入账');
+    expect(text).not.toContain('<<<全文完>>>');
+    expect(out).toMatch(/二、项目背景/);
+
+    const once = { calls: 0 };
+    await toolWith(['# 方案\n\n## 一、项目概述\n\n正文写完了。'], once).run({ task: '做一份资产平台的建设方案', format: 'docx', path: '一次.docx', research: false }, { sessionId: 'whole-2', rawRequestText: '做一份资产平台的建设方案' });
+    expect(once.calls).toBe(1);
+  });
+
+  it('写作提示里没有那些条条框框：不带写法清单、文种结构、角色口吻', async () => {
+    const seen = [];
+    const tool = createTools({ llm: async (request) => { seen.push(request); return draft; } }).find((t) => t.name === 'write_professional_document');
+    await tool.run({ task: '把需求整理成给客户汇报的建设方案', format: 'docx', path: '提示.docx', research: false }, { sessionId: 'whole-3', rawRequestText: '写吧' });
+    expect(seen).toHaveLength(1);
+    const all = seen[0].system + seen[0].prompt;
+    expect(all).not.toMatch(/【写法】|写作角色|100–250 字|加粗|止损|常规章节/);
+    expect(seen[0].system.length).toBeLessThan(400);
   });
 });
 
