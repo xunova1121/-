@@ -35,6 +35,19 @@ it('简单闲聊不扫描知识库、技能清单和跨会话历史，仍读取�
  try{await agent.buildContext('你好',{light:true});expect(search).not.toHaveBeenCalled();expect(skills).not.toHaveBeenCalled();expect(past).not.toHaveBeenCalled();}finally{search.mockRestore();skills.mockRestore();past.mockRestore();}
 });
 
+// 2026-12-01 用户：有的时候回答都不带跨对话记忆或者上下文了
+it('常识/计算题和“怎么还没查到”追问照常带记忆和以前的对话；只有纯闲聊从简',async()=>{
+ expect(agent.contextLight({light:true,complaint:false})).toBe(true);
+ expect(agent.contextLight({light:true,complaint:true})).toBe(false);
+ expect(agent.contextLight({light:false,complaint:false})).toBe(false);
+ const sessions=await import('../src/agent/sessions.js');const past=vi.spyOn(sessions,'searchMessages').mockResolvedValue([]);
+ try{
+  const adapter={async stream(o){o.onText('复利是利滚利。');return{text:'复利是利滚利。',toolCalls:[],stop:'end_turn'};}};
+  await agent.runAgent({adapter,model:'m',history:[],userText:'毛重100筐重5，净重多少，货款按每斤3元算',tools:[],emit:()=>{},quiet:true});
+  expect(past).toHaveBeenCalled();
+ }finally{past.mockRestore();}
+});
+
 let agent;
 beforeEach(async () => {
   vi.resetModules();

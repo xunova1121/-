@@ -290,6 +290,15 @@ export function trimComputerScreenshots(messages,keep=2) {
 /** 答案扣住核对时显示的进度（2026-11-30：用户觉得手机上回复慢，其实是答案已写出、在核对） */
 export const HOLD_NOTE = '答案已写出，正在核对数字和要求，马上显示…';
 
+/**
+ * 这一轮上下文要不要从简（不翻语义记忆、知识库、以前的对话）：只有纯闲聊从简。
+ * 常识/翻译/计算题和“怎么还没查到”这类追问，工具照样精简保速度，但记忆和以前的对话照常带上
+ * （2026-12-01 用户：有的时候回答都不带跨对话记忆或者上下文了——原来这两类也整轮从简）。
+ */
+export function contextLight({ light, complaint }) {
+  return Boolean(light) && !complaint;
+}
+
 async function runAgentLoop({ adapter, model, history, userText, images = [], tools, emit, signal, maxSteps = 16, maxTotalSteps = null, codeWork = null, context, approve, sessionId = null, effort, summary = null, requirements = null, requirementText = userText, timeBudgetMs, now = Date.now, depth = 0, quiet = false, isolated = false, fallbacks = [], inbox = null, voice = false, light = false, checkpoint = null, onTaskUpdate = null, lookupDeadline = false, lookupControl = null, computerTask = false, describeImages = null, visionLabel = '看图模型', readImageText = null, modelNote = '', hedgeMs = 0, lookupModel = null, lookupAnswerModel = null, retrievalText = null, lookupPreferences = null, lookupClassifier = null, taskIntent = null, capabilityRoutes = [], agent = null }) {
   // 智能体对话：工具只在原有范围里收窄，用户选择附加到本轮要求（见 agentTurn.js）
   if (agent?.profile) { tools = narrowAgentTools(tools, agent.profile); requirementText = withAgentRequirement(requirementText, agent); }
@@ -436,7 +445,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
   let lookupOutcome = null;
   try {
     const contextPromise = Promise.all([
-      prepareAgentContext({ userText, priorMessages: history, context, sessionId, summary, light: light || Boolean(questionProfile), requirements, depth, requirementText, emit, buildContext, isolated, archive }),
+      prepareAgentContext({ userText, priorMessages: history, context, sessionId, summary, light: contextLight({ light, complaint }), requirements, depth, requirementText, emit, buildContext, isolated, archive }),
       workHistoryBlock(requirementText, sessionId, { signal }),
       codeWork?.enabled ? packs.get('code-development') : null
     ]);
