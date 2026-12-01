@@ -440,7 +440,33 @@ export function createTraderTools(ctx = {}) {
     }
   };
 
-  return [overview, sectors, technicals, record];
+  // 批量查询脚本（Code Mode 试点，2026-12-01）：多只股票、多个板块要一起查、按条件筛选排序时，模型写一段程序一次跑完，
+  // 不用一只一只来回调。只开放上面三个只读查询，不能下单、记录、改文件；程序在 QuickJS 隔离环境里跑（见 toolScript.js）。
+  const script = {
+    name: 'run_market_script',
+    description:
+      '批量查A股并筛选排序：要比较或筛选3只以上股票、从热门板块里挑股时用，写一段JavaScript（async函数体，用return交回结果）一次跑完，比逐只调用快。' +
+      '里面可用：await api.overview() 同get_market_overview；await api.hotSectors({top:8}) 同get_hot_sectors；await api.technicals({stock:"300339"}) 同get_stock_technicals（返回对象：name、price、changePct，technicals里有ma.ma5/ma10/ma20/ma60、vsMa20Pct、macd.signal、rsi14、volumeRatio、support20、resistance20、return5、return20、trend）。' +
+      '可以Promise.all并行（程序限制同时4个、最多60次、60秒）。只能用这三个查询，不能联网、读写文件。单只查不到会抛错，用try/catch跳过并记下。只return筛选后的少量结果（不要把全部原始数据交回）。',
+    input_schema: { type: 'object', properties: { code: { type: 'string', description: 'JavaScript 代码（async 函数体），用 api.overview / api.hotSectors / api.technicals 查询，用 return 交回结果' } }, required: ['code'], additionalProperties: false },
+    run: async ({ code } = {}, execution = {}) => {
+      const { signal, retrieval, progress } = execution;
+      const opts = { signal, retrieval };
+      const { runToolScript } = await import('./toolScript.js');
+      const { result, calls, logs, ms } = await runToolScript(code, {
+        signal,
+        functions: {
+          overview: () => overview.run({}, opts),
+          hotSectors: (args = {}) => sectors.run({ top: args.top }, opts),
+          technicals: (args = {}) => technicals.run({ stock: typeof args === 'string' ? args : args.stock }, opts)
+        },
+        onCall: ({ total }) => progress?.(`批量查询中：已查 ${total} 次`)
+      });
+      return JSON.stringify({ result, queries: calls.length, failedQueries: calls.filter((c) => !c.ok).length, ms, logs: logs.slice(0, 20), note: '数据来自脚本里的查询结果，由程序筛选；' + DISCLAIMER });
+    }
+  };
+
+  return [overview, sectors, technicals, record, script];
 }
 
-export const TRADER_TOOLS = ['get_market_overview', 'get_hot_sectors', 'get_stock_technicals', 'record_market_call'];
+export const TRADER_TOOLS = ['get_market_overview', 'get_hot_sectors', 'get_stock_technicals', 'record_market_call', 'run_market_script'];
