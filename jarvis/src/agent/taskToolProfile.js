@@ -13,12 +13,21 @@ const DIAGRAM_TOOLS = ['create_flowchart', 'create_chart', 'create_diagram', 'ex
 const DEMO_REQUEST = /(?:交互|演示|展示|原型)[^。！？\n]{0,8}(?:Demo|页面|原型)|产品原型|(?:做|生成|制作)[^。！？\n]{0,8}Demo/i;
 
 /** 炒股决策类问题（不只是查个价）：带上交易员工具 */
-export const TRADING_REQUEST = /盘前|早报|复盘|板块|热点|主线|选股|荐股|推荐.{0,6}股|个股|能不能买|该不该买|买点|卖点|止损|涨停|连板|龙头|仓位|加仓|减仓|持仓.{0,6}(?:操作|怎么办|建议)|(?:明天|今天|后市|下周).{0,6}(?:大盘|股市|A股)|(?:大盘|股市|A股).{0,6}(?:预测|走势|怎么走|会涨|会跌)/;
+export const TRADING_REQUEST = /盘前|早报|复盘|板块|热点|主线|选股|荐股|均线|\d+日线|站上|跌破|筛选.{0,6}股|(?:这|哪)几只|推荐.{0,6}股|个股|能不能买|该不该买|买点|卖点|止损|涨停|连板|龙头|仓位|加仓|减仓|持仓.{0,6}(?:操作|怎么办|建议)|(?:明天|今天|后市|下周).{0,6}(?:大盘|股市|A股)|(?:大盘|股市|A股).{0,6}(?:预测|走势|怎么走|会涨|会跌)/;
 
 const BASIC = ['execution_capabilities', 'read_task_requirements', 'read_tool_result', 'review_task', 'need_more_time', 'request_capable_model'];
 const MEMORY = ['recall', 'read_memory', 'remember', 'kb_search', 'search_conversations', 'read_conversation', 'list_my_messages', 'list_work_records'];
 const FILES = ['find_files', 'search_in_files', 'list_files', 'read_file', 'digest_document', 'open_archive', 'write_file', 'edit_file', 'preview', 'run_javascript', 'run_project_tests'];
 const SEARCH = ['web_search', 'fetch_url', 'read_evidence', 'fetch_json', 'reconcile_numbers'];
+/**
+ * 天天用的查询：不靠关键词猜，普通对话一直带上（2026-12-01 用户：足球赛程的工具没了？——1.0.502 按需加载后，
+ * “明天欧冠几点开始”“国足今晚踢谁”“茅台现在多少钱”“我的持仓赚了多少”“周末冷不冷”“我设了哪些提醒”都拿不到对应工具）
+ */
+export const DAILY_TOOLS = ['get_weather', 'get_market_quote', 'get_stock_kline', 'list_holdings', 'holding_profit', 'record_holding', 'get_sports_scores', 'get_today_news', 'get_current_time', 'time_calc', 'schedule_task', 'list_schedules', 'update_schedule', 'cancel_schedule', 'fetch_url'];
+// 公文：写请示、批复、纪要等要用公文体检
+const GONGWEN_REQUEST = /请示|批复|公文|会议纪要|纪要|通报|公函|发文|红头文件/;
+// 写个小程序当场跑：Python / JS 运行工具
+const RUN_CODE_REQUEST = /python|javascript|脚本|跑一下|运行(?:一下)?(?:代码|程序)|写(?:个|一段)(?:程序|代码)/i;
 // 带了图片：看图、认字、改图的工具 + 文件和搜索入口；其余按问题文字再加（做海报、写文档……）
 // 原来带图一律给全部常驻工具（约 62 个、近 3 万 token，是普通提问的 7 倍），2026-11-28 改为按需
 export const IMAGE_INPUT_TOOLS = ['inspect_image', 'read_image_text', 'process_image', 'generate_image', 'find_files', 'list_files', 'read_file', 'write_file', 'preview', 'web_search', 'fetch_url'];
@@ -51,7 +60,7 @@ function textToolCore(intent, text, { strict = false } = {}) {
   if (strict) return CORE;
   if (isPhoneRequest(value)) { add(['phone_devices', 'phone_action', 'get_current_time', 'time_calc']); return names; }
   if (textPosterRequest(value)) { add(POSTER_TOOLS); return names; }
-  if (intent?.category === 'code') { add(CODE_TASK_CORE); add(FILES); return names; }
+  if (intent?.category === 'code') { add(CODE_TASK_CORE); add(FILES); if (RUN_CODE_REQUEST.test(value)) add(['run_python', 'run_javascript']); return names; }
   // PPT/Word 里要放架构图、流程图：文档工具 + 画图工具一起给，图由画图工具出，不让PPT工具用文字凑
   if (/Word|Excel|PPT|文档|表格|幻灯片|\.docx|\.xlsx|\.pptx/i.test(value)) return DIAGRAM_REQUEST.test(value) ? new Set([...DOCUMENT_TASK_CORE, ...DIAGRAM_TOOLS]) : DOCUMENT_TASK_CORE;
   if (DIAGRAM_REQUEST.test(value)) { add(DIAGRAM_TOOLS); return names; }
@@ -70,5 +79,9 @@ function textToolCore(intent, text, { strict = false } = {}) {
   // 未知任务保留通用入口，避免凭短句隐藏真实能力；长说明留在可搜索的工具目录。
   else add(['web_search', 'find_files', 'read_file', 'verify_numbers', 'time_calc']);
   if (/调研|研究|调查|核验|查证|核实/.test(value)) add([...SEARCH, 'deep_research', 'fact_check', 'check_search_terms']);
+  if (GONGWEN_REQUEST.test(value)) add(['check_gongwen', 'check_writing', 'create_document', 'write_professional_document']);
+  if (RUN_CODE_REQUEST.test(value)) add(['run_python', 'run_javascript', ...FILES]);
+  if (TRADING_REQUEST.test(value)) add(TRADER_TOOLS);
+  add(DAILY_TOOLS);
   return names;
 }
