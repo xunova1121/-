@@ -446,6 +446,7 @@ jobs:
           node e2e/server-mobile.mjs "$RUNNER_TEMP/jarvis-e2e"
           node e2e/server-resume.mjs "$RUNNER_TEMP/jarvis-e2e/server-resume"
           node e2e/conversation-flow.mjs
+          node e2e/page-control.mjs
           node e2e/qwen-voices.mjs "$RUNNER_TEMP/jarvis-e2e"
           node e2e/image-inspection.mjs
           node e2e/diagram-layout.mjs "$RUNNER_TEMP/jarvis-e2e"

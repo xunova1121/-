@@ -14,7 +14,7 @@ import { mergeMarketSnapshots } from '../../shared/marketSnapshot.js';
  * 智能体能用的工具：基础工具（文件、联网、文档……）+ 桌面版的电脑操作（鼠标键盘）+ MCP 连接的外部工具。
  * 也管桌面版的全局热键（呼出、紧急停止）和“本次都允许”的确认记录。
  */
-import { createDesktopTools } from '../agent/desktopTools.js';
+import { createDesktopTools, createBrowserTools } from '../agent/desktopTools.js';
 import * as mcp from '../agent/mcpClient.js';
 import { generateImage } from '../llm/images.js';
 import { generateVideo } from '../llm/videos.js';
@@ -170,6 +170,8 @@ export function createToolbox(app) {
             }
           })
         : []),
+      // 电脑版：在内置浏览器里帮用户操作网页（2026-12-02，网页控制借用 PageAgent 的 page-controller，MIT）
+      ...(DESKTOP ? createBrowserTools(DESKTOP) : []),
       ...(!background ? createPhoneTools(app.phoneControl?.transport()) : []),
       ...(await loadMcpTools())
     ];

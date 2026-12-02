@@ -27,6 +27,7 @@ export const CORE = new Set([
   'update_plan', 'delegate_task', 'need_more_time', 'find_files', 'search_in_files', 'read_task_requirements', 'read_tool_result',
   'read_document_structure', 'list_files', 'read_file', 'digest_document', 'open_archive', 'write_file', 'edit_file', 'edit_spreadsheet', 'create_document', 'write_long_document', 'edit_office_document', 'check_document',
   'run_javascript', 'run_python', 'preview',
+  'browser_open', 'browser_read', 'browser_click', 'browser_input', 'browser_select', 'browser_scroll',
   'computer_capabilities', 'computer_list_dir', 'computer_search', 'computer_read_file', 'computer_write_file', 'computer_edit_file', 'computer_edit_office_document', 'computer_run', 'computer_open'
 ]);
 

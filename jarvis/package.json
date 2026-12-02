@@ -25,6 +25,7 @@
   "devDependencies": {
     "@capacitor/android": "8.5.2",
     "@capacitor/cli": "8.5.2",
+    "@page-agent/page-controller": "1.12.4",
     "eslint": "10.12.0",
     "fake-indexeddb": "6.2.5",
     "globals": "17.12.0",

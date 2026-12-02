@@ -40,6 +40,65 @@ const backupNote = (r) => (BACKUP_NOTE[r?.backup] ? `（${BACKUP_NOTE[r.backup]}
  * @param {{ invoke: (op: string, args?: object) => Promise<any>, platform: string }} desktop
  * @param {{ onFileChanged?: (path: string) => void }} ctx
  */
+// 网页上会提交、付款、发送、删除的按钮：点之前先问用户（2026-12-02 内置浏览器操作网页）
+export const BROWSER_COMMIT = /提交|确认|确定|支付|付款|购买|下单|结算|转账|发送|发布|删除|注销|退订|取消订单|授权|同意|签署|登录|注册|保存|submit|pay|buy|checkout|order|send|delete|confirm|post|publish|sign\s*in|log\s*in/i;
+const same = (a, b) => {
+  const n = (t) => String(t ?? '').replace(/\s+/g, '').toLowerCase();
+  return Boolean(n(a)) && (n(b).includes(n(a)) || n(a).includes(n(b)));
+};
+
+/** 内置浏览器里操作网页：读网页结构、按编号点击 / 输入（网页控制代码在网页隔离环境里，密钥不进网页） */
+export function createBrowserTools(desktop) {
+  const control = (action, args = {}) => desktop.invoke('browserControl', { action, ...args });
+  const page = (s) => `网页：${s.title || '（无标题）'}\n网址：${s.url}\n${s.header || ''}\n${s.content || '（页面上没有可操作的元素）'}\n${s.footer || ''}\n用 browser_click / browser_input / browser_select 按方括号里的编号操作；页面变了先 browser_read 再操作。`;
+  const result = (r) => (r?.success ? `${r.message}。要看操作后的页面就 browser_read。` : `没做成：${r?.message || '网页没有响应'}`);
+  return [
+    {
+      name: 'browser_open',
+      description: '在电脑版内置浏览器里打开网页，并返回页面上可操作元素的编号列表（按钮、链接、输入框）。用于帮用户在网站上查东西、填表、翻页抄数据；只打开 http/https。',
+      input_schema: S({ url: str('网址（http/https）') }, ['url']),
+      run: async ({ url }) => page(await control('open', { url }))
+    },
+    {
+      name: 'browser_read',
+      description: '重新读取内置浏览器当前网页：可操作元素带 [编号]，普通文字直接列出。点击、输入后页面变了要先读再操作。',
+      input_schema: S({}),
+      run: async () => page(await control('state'))
+    },
+    {
+      name: 'browser_click',
+      description: '点击内置浏览器网页上第 index 号元素。label 填你要点的元素上的文字（从 browser_read 结果里抄）；程序会核对，对不上就不点。提交、付款、发送、删除、登录这类按钮会先请用户确认。',
+      input_schema: S({ index: { type: 'integer', minimum: 0, description: '元素编号' }, label: str('这个元素上的文字，用于核对') }, ['index', 'label']),
+      approval: (a) => (BROWSER_COMMIT.test(String(a.label || '')) ? { key: `browser-commit-${Date.now()}-${Math.random()}`, title: `在网页上点击「${String(a.label).slice(0, 40)}」`, detail: '这一步可能会提交、付款、发送、删除或登录，确认后才执行。' } : null),
+      run: async ({ index, label }) => {
+        const actual = await control('label', { index });
+        if (!actual?.found) return `网页上没有第 ${index} 号元素了，页面可能已经变化，先 browser_read。`;
+        if (!same(label, actual.text)) return `第 ${index} 号元素实际是「${actual.text || actual.tag}」，跟要点的「${label}」对不上，没有点；先 browser_read 重新看编号。`;
+        if (BROWSER_COMMIT.test(actual.text) && !BROWSER_COMMIT.test(String(label))) return `第 ${index} 号是「${actual.text}」，属于需要用户确认的操作；请把 label 写成元素上的原文再调用。`;
+        return result(await control('click', { index }));
+      }
+    },
+    {
+      name: 'browser_input',
+      description: '在内置浏览器网页第 index 号输入框里填文字（会先清空原内容）。密码、银行卡号不代填，请用户自己输。',
+      input_schema: S({ index: { type: 'integer', minimum: 0 }, text: str('要填的文字') }, ['index', 'text']),
+      run: async ({ index, text }) => result(await control('input', { index, text }))
+    },
+    {
+      name: 'browser_select',
+      description: '在内置浏览器网页第 index 号下拉框里选中 option 这一项（写选项上的文字）。',
+      input_schema: S({ index: { type: 'integer', minimum: 0 }, option: str('选项文字') }, ['index', 'option']),
+      run: async ({ index, option }) => result(await control('select', { index, option }))
+    },
+    {
+      name: 'browser_scroll',
+      description: '内置浏览器网页翻页：down=true 往下、false 往上，pages 翻几屏（默认 1）；back=true 改为后退到上一页。之后用 browser_read 看新内容。',
+      input_schema: S({ down: { type: 'boolean' }, pages: { type: 'number', minimum: 0.5, maximum: 5 }, back: { type: 'boolean' } }),
+      run: async ({ down = true, pages = 1, back = false }) => (back ? page(await control('back')) : result(await control('scroll', { down, pages })))
+    }
+  ];
+}
+
 export function createDesktopTools(desktop, ctx = {}) {
   const call = (op, args) => desktop.invoke(op, args);
   const PATH_HINT = '可以用绝对路径，或以 ~、桌面、文档、下载 开头（如“桌面/报告.docx”）';

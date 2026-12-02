@@ -42,6 +42,7 @@
       "browser.mjs",
       "browserPreload.cjs",
       "browserBar.html",
+      "pageControl.bundle.js",
       "package.json",
       "build/icon.png",
       "bundle/**/*"

@@ -95,6 +95,11 @@ const ops = createOps({
     return { base64: src.thumbnail.toPNG().toString('base64'), ...src.thumbnail.getSize() };
   }
 });
+// 未央操作内置浏览器里的网页（见 browser.mjs control）
+ops.browserControl = async ({ action, ...args } = {}) => {
+  browser ??= createBrowser({ BaseWindow, WebContentsView, ipcMain, shell, session, here, icon: ICON });
+  return browser.control(action, args);
+};
 
 // ---------------------------------------------------------------- 鼠标键盘控制
 const control = createControl({ screen, desktopCapturer, clipboard, systemPreferences, getWin: () => win });
