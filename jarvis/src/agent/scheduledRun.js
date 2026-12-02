@@ -70,3 +70,24 @@ export async function executeScheduled(run, { idleMs = IDLE_MS, onEvent } = {}) 
     clearTimeout(timer);
   }
 }
+
+// 用户在追问简报本身（第3条、上面那条新闻、来源链接……）：照常带全文
+const ASKS_REPORT = /第\s*[一二三四五六七八九十\d]+\s*[条项个]|上面|刚才|这条|那条|哪条|这几条|上述|前面|简报|新闻|早报|报告|详细|展开|原文|来源|链接|出处/;
+
+/**
+ * 定时任务对话里接着聊别的事：前面那份长简报只带开头一段（2026-12-02 用户：每日重点新闻对话里聊家常，
+ * 新闻里的人名事件连带整段上下文被服务商审核拦下，连回“无法回答”）。追问简报内容时照常带全文。
+ */
+export function condenseScheduledReports(history = [], userText = '') {
+  if (!Array.isArray(history) || ASKS_REPORT.test(String(userText))) return history;
+  let afterTask = false;
+  return history.map((message) => {
+    if (message?.role === 'user') {
+      afterTask = /^【这是定时任务/.test(String(message.content ?? ''));
+      return message;
+    }
+    if (!afterTask || message?.role !== 'assistant' || typeof message.content !== 'string' || message.content.length <= 600) return message;
+    const head = message.content.replace(/\s+\n/g, '\n').slice(0, 300).trimEnd();
+    return { ...message, content: `${head}……\n（这是定时任务生成的完整结果，这里只留开头；用户问到其中内容时再说明可以展开）` };
+  });
+}

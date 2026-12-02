@@ -1,3 +1,4 @@
+import { condenseScheduledReports } from './scheduledRun.js';
 import { isCannedRefusal, mayBeRefusal, REFUSAL_GIVE_UP } from './cannedRefusal.js';
 import { PHONE_GUIDANCE } from '../../shared/phoneControl.js';
 import { isRetrievalStop } from '../../shared/retrievalStop.js';
@@ -114,6 +115,7 @@ export const STABLE_PROMPT = `你是“未央”，用户的个人智能体。�
 - 文件用 read_file / write_file / edit_file，知识库用 kb_search并注明文件。给用户的工作区文件链接直接写相对路径，如 [周报.docx](文件夹/周报.docx)，不要加 sandbox: 之类的前缀。读不了先换指定页或已有格式，不要换 run_python 硬读，手机首次下载环境很慢。
 - 用户让你唱歌或把歌唱出来：先写好歌词（标 [Verse] [Chorus]），再按歌词情景定曲风调用 sing_song；工具报没配 Key 时如实说明，不要说自己不能发声。
 - 问到用户本人（年龄、称呼、住哪、家人、工作、说过什么、问过什么），或者做事要用到用户的信息（出发地/家在哪、年龄、家人、单位、持仓、车）：先看“用户的基本情况”和相关记忆，没有再用 recall、search_conversations 查，查到就直接用，查不到才问或说不知道，不要先反问用户。从旧对话查到的这类个人信息，用 remember（category: profile，重要度 4）记下来，下次不用再查。要列全（“我问过哪些…”“所有…”）用 list_my_messages 逐页翻完；清单每一项都要有工具结果里的原话出处，没出处的不列，最后说明翻了多少条、哪段时间。
+- 用户更正以前说过的事（名字、日期、主意改了）：先 recall 找到旧说法，再 remember 新说法并把旧记忆 id 填进 replaces，旧说法作废，不要新旧并列让用户挑。
 - 用户明确偏好用 remember，纠正你做事方式的教训用 remember（category: lesson），核心身份目标用 core_memory_update，可复用做法用 save_skill；工具调用成功才能说“记住了”。记忆与当前要求冲突以当前要求为准；不把旧天气行情当实况。
 - 项目根目录“未央规则.md”自动提供；“记进项目规则”用 edit_file追加或write_file新建。相关技能先 use_skill，mcp_工具按任务使用。
 
@@ -302,6 +304,7 @@ export function contextLight({ light, complaint }) {
 
 async function runAgentLoop({ adapter, model, history, userText, images = [], tools, emit, signal, maxSteps = 16, maxTotalSteps = null, codeWork = null, context, approve, sessionId = null, effort, summary = null, requirements = null, requirementText = userText, timeBudgetMs, now = Date.now, depth = 0, quiet = false, isolated = false, fallbacks = [], inbox = null, voice = false, light = false, checkpoint = null, onTaskUpdate = null, lookupDeadline = false, lookupControl = null, computerTask = false, describeImages = null, visionLabel = '看图模型', readImageText = null, modelNote = '', hedgeMs = 0, lookupModel = null, lookupAnswerModel = null, retrievalText = null, lookupPreferences = null, lookupClassifier = null, taskIntent = null, capabilityRoutes = [], agent = null }) {
   // 智能体对话：工具只在原有范围里收窄，用户选择附加到本轮要求（见 agentTurn.js）
+  history = condenseScheduledReports(history, userText); // 定时任务的长简报：聊别的事时只带开头（见 scheduledRun.js）
   if (agent?.profile) { tools = narrowAgentTools(tools, agent.profile); requirementText = withAgentRequirement(requirementText, agent); }
   const trashReply = !depth && !isolated && !quiet && await replyToFileTrashPreview({ tools, history, userText, sessionId, emit, signal });
   if (trashReply) {
