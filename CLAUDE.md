@@ -2,6 +2,7 @@
 
 > **当前版本 1.0.514，2026-12-02 15:17 正式发布**。照图还原 Excel 时，读取实际保存的工作簿核对留白、网格和完整 A4 打印范围。海报在对话中展示一张主图，交付 SVG/PPTX 前读取并检查源文件。
 > 用户原始考勤照片、真实上游与实体手机未复测。此前待办见交接历史。[问题与修复](docs/已修问题清单-不许回退.md)
+> 1.0.508–1.0.513 未验收：拒答补救的实际效果；Word/PPT/Excel 一次写完的质量与用时；批量选股脚本成功率。待办：2026-12-12 后升级 cross-spawn 到 7.1.x；首屏主包里 XML 解析库与图标库未拆。
 
 个人 AI 智能体。界面上的名字叫“未央”；代码、数据目录、环境变量（JARVIS_*）、安装包文件名里的 jarvis / Jarvis 保持不变（改了会丢用户数据、断自动更新）。已确认形象在 `src/ui/mascot-approved.webp`，运行 `node scripts/make-icons.mjs` 从首格生成 `src/ui/logo.svg` 和电脑、安卓16张图标，`--check`只读核对像素一致性。代码在 `jarvis/`：网页界面（Vite）、本机网关（`server/`）、Windows 桌面版（`desktop/`，Electron）、安卓 App（`android/`，Capacitor）。
 
@@ -35,6 +36,7 @@
 
 ## 提交与发布
 - **`CLAUDE.md` 开头只放“当前状态”**（不超过 5 行，说人话：发到哪个版本、什么没验收、还有什么待办）。每批的构建号、CI 编号、测试数等细节写进对应 docs 记录，不往开头堆；旧状态挪到 `docs/交接历史-CLAUDE开头存档.md`。
+  Claude 和 Codex 共用这个开头（用户 2026-12-02 同意）：更新时只改自己负责的那部分，对方还没完成的“未验收 / 待办”原样保留在开头，做完的才删；不整段改写成只剩自己的内容。
 - 开发分支：`claude/jolly-darwin-tijh97`。
 - 推送到这个分支、且改动了 `jarvis/` 下的源码（src、server、desktop、android、package.json 等，
   见 `.github/workflows/jarvis-desktop.yml` 的 paths）时，GitHub Actions 会自动打包并发布新版本（用户电脑会自动更新）。
