@@ -69,6 +69,7 @@ import { useBackend } from '../src/agent/store.js';
 import { seedBuiltins } from '../src/agent/skillPacks.js';
 import { seedBundledSkills } from './bundledSkills.mjs';
 import { seedStockMorning } from './stockMorning.mjs';
+import { seedStockClose } from './stockStops.mjs';
 import * as skillPacks from '../src/agent/skillPacks.js';
 import { needsRunner } from '../src/agent/skillDeps.js';
 import { createSkillRunner, SKILL_RUNNER_IMAGE } from './skillRunner.mjs';
@@ -156,6 +157,7 @@ export function createServerMode({ dataDir, password, maxRunning = 2, runner: in
     if (!seeded.has(id)) seeded.set(id, seedBuiltins().then(async (added) => [...added, ...(await seedBundledSkills().catch((e) => { console.warn('[内置技能] docx/pptx/xlsx 没装上：', e?.message || e); return []; }))]).then(async (added) => {
       // 交易日 8:45 的 A 股盘前早报（stockMorning.mjs）：只建一次，用户删了不再加回来
       await seedStockMorning().catch((e) => console.warn('[盘前早报] 定时任务没建上：', e?.message || e));
+      await seedStockClose().catch((e) => console.warn('[收盘复盘] 定时任务没建上：', e?.message || e));
       return added;
     }));
     return seeded.get(id);

@@ -54,6 +54,15 @@ export async function record(t, now = Date.now()) {
   const date = dayOf(t.date, now);
   let h = items.find((x) => x.code === code && x.shares > 0);
   const log = (entry) => h.history.push({ at: now, date, ...entry, ...(t.note && { note: String(t.note).slice(0, 120) }) });
+  // 设止损价（2026-12-02 交易员第二批）：盘中跌破时服务器按程序比价发通知，不调模型
+  if (t.action === 'stop') {
+    if (!h) throw invalid(`持仓记录里没有 ${code}，先记下买入再设止损价`);
+    const stop = positive(t.stop ?? t.price, '止损价');
+    log({ action: 'stop', from: h.stop ?? null, to: stop });
+    h.stop = stop;
+    await saveAll(items);
+    return h;
+  }
   if (t.action === 'buy') {
     const shares = positive(t.shares, '股数');
     const price = positive(t.price ?? t.cost, '成交价');
@@ -108,6 +117,9 @@ const lastCorrection = (h) => [...(h.history || [])].reverse().find((e) => e.act
 /** 一条持仓的人话描述 */
 export function describeHolding(h) {
   const fix = lastCorrection(h);
+  return (h.stop ? `${describeCore(h, fix)}，止损价 ${h.stop}` : describeCore(h, fix));
+}
+function describeCore(h, fix) {
   return `${h.code}${h.name ? ` ${h.name}` : ''}：${h.shares} 股，成本 ${h.cost}（首次买入 ${h.firstBuy}${fix ? `；${fix.date} 用户更正：成本 ${fix.before.cost}→${fix.after.cost}，股数 ${fix.before.shares}→${fix.after.shares}` : ''}）`;
 }
 
@@ -127,12 +139,13 @@ export function createHoldingTools() {
       description: '记下用户亲口说的股票成交或更正：“我买了 / 成交了”用 buy（成交价、股数），“卖了”用 sell，“成本不对 / 实际成本是 / 股数记错了”用 correct。只记用户说的，你推荐过的股票不是持仓，推荐价不是成本；用户没说股数或价格就先问，不要猜。',
       input_schema: S(
         {
-          action: { type: 'string', enum: ['buy', 'sell', 'correct'] },
+          action: { type: 'string', enum: ['buy', 'sell', 'correct', 'stop'], description: 'stop：用户说“止损设在 X / 跌到 X 提醒我”，把止损价填在 stop' },
           code: { type: 'string', description: '六位证券代码' },
           name: { type: 'string', description: '股票名称（可选）' },
           shares: { type: 'number', description: '股数（buy / sell 必填；correct 时填更正后的总股数，不改就不填）' },
           price: { type: 'number', description: '成交价（buy / sell）' },
           cost: { type: 'number', description: '更正后的每股成本（correct）' },
+          stop: { type: 'number', description: '止损价（stop）：交易日盘中跌破时手机会收到提醒' },
           date: { type: 'string', description: '成交日期 YYYY-MM-DD（北京时间），不填就是今天' },
           note: { type: 'string', description: '用户原话摘要（可选）' }
         },
@@ -140,7 +153,7 @@ export function createHoldingTools() {
       ),
       run: async (args) => {
         const h = await record(args);
-        const verb = { buy: '已记下买入', sell: '已记下卖出', correct: '已按用户的话更正' }[args.action];
+        const verb = { buy: '已记下买入', sell: '已记下卖出', correct: '已按用户的话更正', stop: '已设止损价，交易日盘中跌破时会给手机发提醒（服务器每 10 分钟查一次）' }[args.action];
         return `${verb}。现在：${describeHolding(h)}${h.shares === 0 ? '（已清仓）' : ''}`;
       }
     },

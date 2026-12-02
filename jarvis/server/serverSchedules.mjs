@@ -8,6 +8,7 @@
  *     App 被彻底关掉时收不到即时推送（没有接厂商推送），下次打开再补弹
  *   - 时间一律按北京时间（server.mjs 启动时把时区设为 Asia/Shanghai）
  */
+import { createStopWatcher } from './stockStops.mjs';
 import * as scheduler from '../src/agent/scheduler.js';
 import { scheduledPrompt, parseReply, notificationFor } from '../src/agent/scheduledRun.js';
 import * as sessions from '../src/agent/sessions.js';
@@ -31,8 +32,10 @@ async function addNotice(n) {
 /**
  * @param {{ runner: object, tickMs?: number, now?: () => number, pollMs?: number }} o
  */
-export function createServerSchedules({ runner, tickMs = 30_000, now = Date.now, pollMs = 1000, active = () => true }) {
+export function createServerSchedules({ runner, tickMs = 30_000, now = Date.now, pollMs = 1000, active = () => true, stopFetch = null }) {
   let busy = false;
+  // 持仓止损：盘中每 10 分钟程序比价，跌破就通知（见 stockStops.mjs）
+  const checkStops = createStopWatcher({ now, ...(stopFetch && { fetchImpl: stopFetch }), notify: (n) => addNotice({ id: `stop-${now()}-${Math.random().toString(36).slice(2, 6)}`, at: now(), kind: 'stop_loss', title: n.title, body: n.body.slice(0, 300) }) });
   let timer = null;
 
   /** 等任务执行器把这一次做完：返回 { ok, text, note } */
@@ -84,6 +87,7 @@ export function createServerSchedules({ runner, tickMs = 30_000, now = Date.now,
         await scheduler.claim(s.id, now()); // 先排好下一次再执行：中途重启不会重复执行
         await runOne(s);
       }
+      await checkStops();
     } catch (e) {
       console.warn('[定时任务]', e?.message || e);
     } finally {

@@ -447,6 +447,7 @@ export function createTraderTools(ctx = {}) {
     description:
       '批量查A股并筛选排序：要比较或筛选3只以上股票、从热门板块里挑股时用，写一段JavaScript（async函数体，用return交回结果）一次跑完，比逐只调用快。' +
       '里面可用：await api.overview() 同get_market_overview；await api.hotSectors({top:8}) 同get_hot_sectors；await api.technicals({stock:"300339"}) 同get_stock_technicals（返回对象：name、price、changePct，technicals里有ma.ma5/ma10/ma20/ma60、vsMa20Pct、macd.signal、rsi14、volumeRatio、support20、resistance20、return5、return20、trend）。' +
+      '还有：await api.quote({codes:["600519","300339"]}) 一次取多只实时报价（price、changePct、prevClose、high、low）；await api.holdings() 取用户持仓（code、name、shares、cost、stop止损价）。' +
       '可以Promise.all并行（程序限制同时4个、最多60次、60秒）。只能用这三个查询，不能联网、读写文件。单只查不到会抛错，用try/catch跳过并记下。只return筛选后的少量结果（不要把全部原始数据交回）。',
     input_schema: { type: 'object', properties: { code: { type: 'string', description: 'JavaScript 代码（async 函数体），用 api.overview / api.hotSectors / api.technicals 查询，用 return 交回结果' } }, required: ['code'], additionalProperties: false },
     run: async ({ code } = {}, execution = {}) => {
@@ -458,7 +459,15 @@ export function createTraderTools(ctx = {}) {
         functions: {
           overview: () => overview.run({}, opts),
           hotSectors: (args = {}) => sectors.run({ top: args.top }, opts),
-          technicals: (args = {}) => technicals.run({ stock: typeof args === 'string' ? args : args.stock }, opts)
+          technicals: (args = {}) => technicals.run({ stock: typeof args === 'string' ? args : args.stock }, opts),
+          // 2026-12-02 交易员第二批：实时报价（一次多只）、用户持仓（含止损价），都是只读
+          quote: async (args = {}) => {
+            const codes = (Array.isArray(args) ? args : args.codes || [args.code]).filter(Boolean).slice(0, 40);
+            if (!codes.length) throw invalid('quote 要给 codes（六位代码数组）');
+            const { stockSymbol } = await import('./stockKline.js');
+            return tencentQuotes(codes.map((c) => stockSymbol(c)), opts);
+          },
+          holdings: async () => (await import('./holdings.js')).list()
         },
         onCall: ({ total }) => progress?.(`批量查询中：已查 ${total} 次`)
       });
