@@ -42,8 +42,13 @@ export async function checkNestControls(page, room) {
       target: document.elementFromPoint(prompt.x + prompt.width / 2, prompt.y + prompt.height / 2)?.tagName
     };
   });
-  const before = await layout();
-  if (!before.onRight || !before.inputTouchable || await controls.isVisible()) throw Error('互动入口应位于房间右上并默认折叠，输入框可点');
+  // 切换屏幕尺寸后房间图要换横竖版、重新排版，慢的机器两帧内还没排完（2026-12-02 CI 偶发）：最多等 3 秒布局稳定，判断条件不变
+  let before = await layout();
+  for (const started = Date.now(); (!before.onRight || !before.inputTouchable) && Date.now() - started < 3000; ) {
+    await page.waitForTimeout(100);
+    before = await layout();
+  }
+  if (!before.onRight || !before.inputTouchable || await controls.isVisible()) throw Error('互动入口应位于房间右上并默认折叠，输入框可点 ' + JSON.stringify({ ...before, controlsVisible: await controls.isVisible() }));
   await toggle.click();
   await controls.waitFor();
   const open = await layout();
