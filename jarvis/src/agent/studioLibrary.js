@@ -1,10 +1,10 @@
 import { collection } from './store.js';
 import * as workspace from './workspace.js';
 import { cleanStudio, cleanBrand, STUDIO_EXTENSIONS, STUDIO_LIMITS } from '../core/studioData.js';
-import { digest } from './documentXml.js';
-import { inspectEditableDocument, applyStructuredEdits } from './structuredDocumentEdit.js';
+import { digest } from './artifactDigest.js';
+// 文档结构读取和精确修改带着 XML 解析库：用到才加载（2026-12-02 首屏瘦身）
+const editing = () => import('./structuredDocumentEdit.js');
 import { editOffice } from './officeEdit.js';
-import { replaceSlidePicture } from './studioPictureEdit.js';
 import { userStorageSuffix } from '../core/userStorage.js';
 
 const KEY = 'creative-studio.v1';
@@ -104,7 +104,7 @@ export function createStudioLibrary({ storage = collection('kv'), files = worksp
     async inspect(path) {
       const blob = await read(path),
         kind = files.ext(path);
-      if (['docx', 'pptx', 'xlsx', 'pdf'].includes(kind)) return inspectEditableDocument(blob, kind, { limit: 100 });
+      if (['docx', 'pptx', 'xlsx', 'pdf'].includes(kind)) return (await editing()).inspectEditableDocument(blob, kind, { limit: 100 });
       return { format: kind, sha256: await digest(blob), objects: [], total: 0 };
     },
     copy({ path, title, template = false }) {
@@ -132,10 +132,10 @@ export function createStudioLibrary({ storage = collection('kv'), files = worksp
         if (replacements.length && !['docx', 'pptx'].includes(kind)) throw fail('直接文字替换仅支持Word和PPT');
         if (picture && kind !== 'pptx') throw fail('直接换图仅支持可编辑PPT');
         const result = picture
-          ? await replaceSlidePicture(blob, picture.target, await read(picture.path))
+          ? await (await import('./studioPictureEdit.js')).replaceSlidePicture(blob, picture.target, await read(picture.path))
           : replacements.length
             ? await editOffice(blob, kind, { replacements, slides, expectedCount: 1 })
-            : await applyStructuredEdits(blob, kind, operations, { expectedDigest: sha256 });
+            : await (await editing()).applyStructuredEdits(blob, kind, operations, { expectedDigest: sha256 });
         if ((await digest(await read(path))) !== sha256) throw fail('修改期间原文件已变化，请重读', 'DOCUMENT_CONFLICT', 409);
         const saved = await save(store, path, result.blob);
         return { ...saved, changes: result.changes || result.replaced, preview: '请打开新版本预览；此操作没有调用模型或执行Office渲染' };

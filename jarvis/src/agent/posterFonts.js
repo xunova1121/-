@@ -1,4 +1,4 @@
-import { posterError, posterGlyphs } from './posterSvg.js';
+import { posterError, posterGlyphs } from './posterGlyphs.js';
 import { throwControl } from '../core/networkRequest.js';
 
 // 原创三角形哨兵字体（TTF cmap13覆盖所有码点），只有一个轮廓，没有任何外部资源。

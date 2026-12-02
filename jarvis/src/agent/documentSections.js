@@ -1,4 +1,4 @@
-import {diagramDigest} from './diagramExport.js';
+import {diagramDigest} from './artifactDigest.js';
 const invalid=message=>Object.assign(new Error(message),{code:'DOCUMENT_SECTION',kind:'input'});
 const heading=/^(?:第[一二三四五六七八九十百零〇\d]+[章节篇部分]|[一二三四五六七八九十百]+[、．.]|[（(][一二三四五六七八九十\d]+[）)]|\d{1,3}[.、．](?!\d))\s*\S/;
 /** 标题只是定位候选，不代替业务层级判断；最多1000项，单片最多6万字符，不拼接原文。 */

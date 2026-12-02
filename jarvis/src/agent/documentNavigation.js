@@ -1,6 +1,6 @@
 import * as ws from './workspace.js';
 import {parseFile} from './docs.js';
-import {diagramDigest} from './diagramExport.js';
+import {diagramDigest} from './artifactDigest.js';
 import {throwControl} from '../core/networkRequest.js';
 import {documentSectionCatalog,indexDocumentSections,resolveDocumentSection} from './documentSections.js';
 const invalid=message=>Object.assign(new Error(message),{code:'DOCUMENT_NAVIGATION',kind:'input'});

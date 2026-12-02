@@ -1,3 +1,4 @@
+import { diagramDigest } from './artifactDigest.js';
 import * as workspace from './workspace.js';
 import { sceneSvg } from './diagramSceneSvg.js';
 import { validateScene } from './diagramScene.js';
@@ -9,20 +10,7 @@ import { makeDiagramPptx } from './diagramPptx.js';
 import { makeDiagramPdf } from './diagramPdf.js';
 import { throwControl } from '../core/networkRequest.js';
 
-export async function diagramDigest(value) {
-  const blob = value instanceof Blob ? value : new Blob([value]);
-  if (blob.size > 20e6) throw Object.assign(new Error('图形产物超过20MB'), { code: 'DIAGRAM_SIZE', kind: 'input' });
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  if (globalThis.crypto?.subtle)
-    return 'sha256:' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-  let a = 2166136261,
-    b = 5381;
-  for (const byte of bytes) {
-    a = Math.imul(a ^ byte, 16777619);
-    b = Math.imul(b, 33) ^ byte;
-  }
-  return 'checksum:' + (a >>> 0).toString(16) + (b >>> 0).toString(16);
-}
+export { diagramDigest } from './artifactDigest.js';
 
 export function diagramFormats(input, request = '') {
   const formats = input.formats || [

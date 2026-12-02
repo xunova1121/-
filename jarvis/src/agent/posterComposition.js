@@ -1,6 +1,5 @@
 /** 同一份像素版式生成自包含 SVG 与可编辑 PPTX；文字始终是字体文本，不交给图片模型画。 */
 import { normalizePosterInput, normalizePosterBackground, posterError } from './posterCompositionInput.js';
-import { applyPosterGradient } from './posterGradientPptx.js';
 import { wrapPosterLine } from './posterLineBreak.js';
 
 const PX_PER_INCH = 96;
@@ -196,6 +195,9 @@ async function composePptx(layout, shapes, background) {
     }));
   }
   const blob = await pptx.write({ outputType: 'blob' });
+  // 渐变处理带着 XML 解析库：用到才加载（2026-12-02 首屏瘦身）
+  if (input.text_style !== 'gradient') return blob;
+  const { applyPosterGradient } = await import('./posterGradientPptx.js');
   return input.text_style === 'gradient' ? applyPosterGradient(blob, { color: input.panelColor, opacity: input.gradient_opacity, mid: input.gradient_mid }) : blob;
 }
 

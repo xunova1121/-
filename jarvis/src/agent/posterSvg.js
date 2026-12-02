@@ -2,7 +2,8 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { imageInfo } from './imageInfo.js';
 
 export const POSTER_LIMITS = { sourceBytes: 16e6, imageBytes: 10e6, outputBytes: 24e6, pixels: 16e6, side: 4096, text: 12000, nodes: 3000 };
-export const posterError = (message, code = 'POSTER_INPUT', kind = 'input') => Object.assign(new Error(message), { code, kind });
+export { posterError, posterGlyphs } from './posterGlyphs.js';
+import { posterError } from './posterGlyphs.js';
 export const POSTER_FONTS = ['Noto Sans CJK SC', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', 'Source Han Sans SC', 'Droid Sans Fallback', 'Noto Serif CJK SC', 'SimSun', 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC'];
 const NS = 'http://www.w3.org/2000/svg';
 const attributes = {
@@ -157,6 +158,5 @@ export function validatePosterSvg(svg) {
   return { svg: new XMLSerializer().serializeToString(doc), width, height, text, families: [...families][0].split(',').map(item => item.trim()).filter(item => POSTER_FONTS.includes(item)), weights };
 }
 
-export const posterGlyphs = text => [...new Set([...text].filter(ch => !/\s/u.test(ch)))];
 // 只改已校验的text起始标签，正文里出现font-family字样时必须原样保留。
 export const lockPosterFont = (svg, family) => svg.replace(/<text\b[^>]*>/g, tag => tag.replace(/font-family="[^"]*"/, `font-family="${family}"`));

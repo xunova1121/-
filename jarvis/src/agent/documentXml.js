@@ -128,9 +128,7 @@ export function number(value, min, max, label) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) throw documentError(`${label}须为${min}至${max}`, 'DOCUMENT_INPUT');
   return value;
 }
-export async function digest(blob) {
-  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())), (b) => b.toString(16).padStart(2, '0')).join('');
-}
+export { digest } from './artifactDigest.js';
 export function sameText(before, after) {
   if (before !== after) throw documentError('排版操作改变了原内容，本批未保存', 'DOCUMENT_PRESERVATION');
 }
