@@ -32,7 +32,7 @@ describe('方案先出草稿，定稿后再生成 Word', () => {
     expect(out).toMatch(/首年投入约 80–120 万元/);
     expect(out).toMatch(/二、项目背景/);
     expect(out).toMatch(/stage=final/);
-    expect(counter.calls).toBe(1); // 原来是底稿 + 起草 + 审查、修订、复核
+    expect(counter.calls).toBe(2); // 写正文 1 次 + 提取架构分层配图 1 次（2026-12-02 方案自动配架构图）
     expect(await ws.readText('草稿/称重平台方案.md')).toContain('对接银行结算');
     expect(await ws.exists('称重平台方案.docx')).toBe(false);
   });
@@ -76,7 +76,7 @@ describe('方案类文档不能绕开专业流程', () => {
     const out = await tool.run({ format: 'docx', path: '资产平台建设方案.docx', title: '资产平台建设方案', content: body, requirements: '资产平台建设方案，10页以内' }, { sessionId: 'bypass-1', rawRequestText: '按照你的建议写，篇幅10页以内' });
     expect(out).toMatch(/专业流程/);
     expect(out).toMatch(/草稿已写好/);
-    expect(counter.calls).toBe(1);
+    expect(counter.calls).toBe(2); // 写正文 1 次 + 提取架构分层配图 1 次（2026-12-02 方案自动配架构图）
     expect(await ws.exists('资产平台建设方案.docx')).toBe(false);
   });
 
@@ -101,7 +101,7 @@ describe('草稿判断只看用户原话，草稿阶段不自动修订', () => {
     const tool = toolWith([draft], counter);
     const out = await tool.run({ task: `${task}，重新生成Word文档`, format: 'docx', path: '方案二.docx', research: false }, { sessionId: 'draft-3', rawRequestText: '写吧' });
     expect(out).toMatch(/^草稿已写好/);
-    expect(counter.calls).toBe(1);
+    expect(counter.calls).toBe(2); // 写正文 1 次 + 提取架构分层配图 1 次（2026-12-02 方案自动配架构图）
   });
 
   it('草稿有必须改的问题：不再调用模型修订，问题列进回执', async () => {
@@ -110,7 +110,7 @@ describe('草稿判断只看用户原话，草稿阶段不自动修订', () => {
     const bad = draft + '\n\n## 四、投资估算\n\n| 科目 | 金额（万元） |\n|---|---|\n| 软件 | 50 |\n| 实施 | 40 |\n| 合计 | 120 |\n\n责任单位为 XXX。';
     const tool = toolWith([bad], counter);
     const out = await tool.run({ task, format: 'docx', path: '方案三.docx', research: false }, { sessionId: 'draft-4', rawRequestText: task });
-    expect(counter.calls).toBe(1);
+    expect(counter.calls).toBe(2); // 写正文 1 次 + 提取架构分层配图 1 次（2026-12-02 方案自动配架构图）
     expect(out).toMatch(/程序检查要改的地方/);
     expect(out).toMatch(/合计行写的是 120/);
     expect(out).toMatch(/XXX/);
@@ -139,7 +139,7 @@ describe('一次写完整篇', () => {
     const seen = [];
     const tool = createTools({ llm: async (request) => { seen.push(request); return draft; } }).find((t) => t.name === 'write_professional_document');
     await tool.run({ task: '把需求整理成给客户汇报的建设方案', format: 'docx', path: '提示.docx', research: false }, { sessionId: 'whole-3', rawRequestText: '写吧' });
-    expect(seen).toHaveLength(1);
+    expect(seen).toHaveLength(2); // 写正文 1 次 + 提取架构分层配图 1 次（2026-12-02 方案自动配架构图）
     const all = seen[0].system + seen[0].prompt;
     expect(all).not.toMatch(/【写法】|写作角色|100–250 字|加粗|止损|常规章节/);
     expect(seen[0].system.length).toBeLessThan(400);
@@ -177,5 +177,37 @@ describe('PPT、Excel 一次写完', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].system).toMatch(/公式，以 = 开头/);
     expect((await ws.readBlob('预算.xlsx')).size).toBeGreaterThan(1000);
+  });
+});
+
+// 2026-12-02 用户“全部修改”：方案自动配架构图（原待办）
+describe('方案自动配架构图', () => {
+  const plan = '# 资产平台建设方案\n\n## 一、项目概述\n\n为解决资产账实不符问题，拟建设国有资产全生命周期管理平台。\n\n## 二、总体架构\n\n平台分为展示层、应用层、数据层和基础设施层。展示层包括驾驶舱和移动端；应用层包括资产台账、权属管理和盘点管理；数据层包括资产主数据和档案库；基础设施层为政务云。\n\n## 三、实施计划\n\n分两期建设。';
+  const layers = { title: '总体架构图', layers: [{ title: '展示层', role: 'interface', nodes: ['驾驶舱', '移动端'] }, { title: '应用层', role: 'application', nodes: ['资产台账', '权属管理', '盘点管理'] }, { title: '数据层', role: 'data', nodes: ['资产主数据', '档案库'] }, { title: '基础设施层', role: 'infrastructure', nodes: ['政务云'] }] };
+
+  it('草稿里在“总体架构”一章插进架构图，图片真的生成；定稿的 Word 带上这张图', async () => {
+    // 带上服务器同款 SVG→PNG 渲染器（服务器模式实际就是这样）
+    const { renderSvg } = await import('../server/svgRender.mjs');
+    const responses = [plan, layers];
+    const ctx = { renderSvg, llm: async () => { const v = responses.shift(); return typeof v === 'string' ? v : JSON.stringify(v); } };
+    const tool = createTools(ctx).find((t) => t.name === 'write_professional_document');
+    const out = await tool.run({ task: '写一份资产平台建设方案', format: 'docx', path: '资产方案.docx', research: false }, { sessionId: 'diagram-1', rawRequestText: '写一份资产平台建设方案' });
+    expect(out).toMatch(/配了架构图/);
+    const draftText = await ws.readText('草稿/资产方案.md');
+    const image = /## 二、总体架构\n\n平台分为[^\n]+\n\n!\[总体架构图\]\((图\/资产方案-架构图[^)]*)\)/.exec(draftText);
+    expect(image?.[1]).toMatch(/\.png$/); // 真实 PNG（正式版或同一张图的渲染预览）
+    expect((await ws.readBlob(image[1])).size).toBeGreaterThan(1000);
+    const finalTool = createTools({ renderSvg, llm: async () => '不应调用' }).find((t) => t.name === 'write_professional_document');
+    await finalTool.run({ stage: 'final', draft_path: '草稿/资产方案.md', path: '资产方案.docx', task: '写一份资产平台建设方案' }, { sessionId: 'diagram-2' });
+    const { default: JSZip } = await import('jszip');
+    const zip = await JSZip.loadAsync(await (await ws.readBlob('资产方案.docx')).arrayBuffer());
+    expect(Object.keys(zip.files).some((name) => /^word\/media\//.test(name))).toBe(true);
+  });
+
+  it('提取不出分层：不配图、不影响方案，回执里说明', async () => {
+    const tool = toolWith([plan, '这一章说不清'], { calls: 0 });
+    const out = await tool.run({ task: '写一份资产平台建设方案', format: 'docx', path: '资产方案2.docx', research: false }, { sessionId: 'diagram-3', rawRequestText: '写一份资产平台建设方案' });
+    expect(out).toMatch(/没有配图/);
+    expect(await ws.readText('草稿/资产方案2.md')).not.toMatch(/!\[/);
   });
 });

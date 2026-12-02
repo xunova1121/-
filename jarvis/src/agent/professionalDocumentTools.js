@@ -17,7 +17,7 @@ export const DRAFT_FIRST = /方案|报告|建议书|可行性|立项|规划|计�
 export const DIRECT_FILE = /直接(?:出|生成|给我|做成)|定稿|生成\s*(?:word|docx|pdf|文件)|出\s*(?:word|docx|pdf)|(?:做|导出)成\s*(?:word|docx|pdf)/i;
 
 /** 草稿存成 Markdown，回给模型：提纲、概述、路径和下一步怎么做 */
-async function saveDraft(args, result) {
+async function saveDraft(args, result, diagramNote = '') {
   const base = String(args.path).split('/').pop().replace(/\.[^.]+$/, '') || '方案';
   const target = `草稿/${base}.md`;
   const saved = await ws.write(target, result.draft);
@@ -29,6 +29,7 @@ async function saveDraft(args, result) {
     `草稿已写好，存为 ${saved.path}（${String(result.draft).replace(/\s/g, '').length} 字），还没有生成 Word${left}。`,
     `概述：${summary.slice(0, 500)}`,
     `提纲：\n${outline.join('\n')}`,
+    ...(diagramNote ? [diagramNote] : []),
     ...(found.length ? [`程序检查要改的地方（先用 edit_file 在草稿里改好，再给用户看）：\n${found.map((item, i) => `${i + 1}. ${item.problem || item.issue || item.title || ''}${item.fix ? `——${item.fix}` : ''}`).join('\n')}`] : []),
     '下一步：把概述和提纲展示给用户，问哪里要改；全文让用户点开草稿文件看。用户提修改意见时用 edit_file 改这份草稿的对应段落（不要整篇重写）；用户说定稿或要 Word 时，再调用 write_professional_document，传 stage=final、draft_path=这份草稿、path=要的 Word 路径。'
   ].join('\n\n');
@@ -152,7 +153,19 @@ export function createProfessionalDocumentTools(ctx) {
       prior?.remember(error.stateFile);
       throw error;
     }
-    if (stage === 'draft' && !args.state_file) return saveDraft(args, result);
+    // 方案类 Word/PDF：自动配架构图（草稿阶段就做好，定稿时直接带上；画不出来就跳过并说明）
+    let diagramNote = '';
+    const format = input.format || args.format || 'docx';
+    if (!args.state_file && ['docx', 'pdf'].includes(format) && DECISION_DOCUMENT.test(String(input.task || '')) && ctx.llm) {
+      const { addProposalDiagram } = await import('./proposalDiagram.js');
+      const { createDiagramTool } = await import('./diagramTool.js');
+      const diagram = createDiagramTool(ctx);
+      const base = String(args.path).split('/').pop().replace(/\.[^.]+$/, '');
+      const added = await addProposalDiagram({ markdown: result.draft, llm: ctx.llm, makeDiagram: (a, e) => diagram.run(a, { ...execution, ...e }), base, signal: execution.signal, exists: (p) => ws.exists(p) });
+      result = { ...result, draft: added.markdown };
+      diagramNote = added.note;
+    }
+    if (stage === 'draft' && !args.state_file) return saveDraft(args, result, diagramNote);
     const contentCheck = {
       business: result.business,
       reviewMode: result.reviewMode,
@@ -217,7 +230,7 @@ export function createProfessionalDocumentTools(ctx) {
           : result.business === 'needs_revision'
             ? '仍有必须修复项，作为待完善稿交付'
             : '简单任务，未做完整业务审查';
-    return `${generated}\n内容工作流：${label}；${result.reviewNote}；未解决项${result.unresolved}，提醒${result.warningCount}；写作前调研${result.researchStatus || '未执行'}；内容阶段调用${result.calls}次，本次生成器公式/版面辅助调用${generatorCalls}次，Token用量未知。初稿、审查意见及恢复文件：${result.stateFile}`;
+    return `${generated}\n${diagramNote ? `${diagramNote}\n` : ''}内容工作流：${label}；${result.reviewNote}；未解决项${result.unresolved}，提醒${result.warningCount}；写作前调研${result.researchStatus || '未执行'}；内容阶段调用${result.calls}次，本次生成器公式/版面辅助调用${generatorCalls}次，Token用量未知。初稿、审查意见及恢复文件：${result.stateFile}`;
   };
   return [
     {
