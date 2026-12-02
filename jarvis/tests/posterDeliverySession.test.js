@@ -150,3 +150,29 @@ it('设计自审最多一轮：只有第1次试排可要求重排，之后只提
   for (const title of ['一', '二', '三']) await tool.run({ title }, { executionScope: scope });
   expect(seen).toEqual([true, false, false]);
 });
+
+it('按最终工作区里的字节验收源文件，空的 SVG 和 PPT 文件不能冒充已交付', async () => {
+  const { verifyPosterSources } = await import('../src/agent/posterSourceCheck.js');
+  const JSZip = (await import('jszip')).default;
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', '<Types/>');
+  zip.file('ppt/presentation.xml', '<p:presentation><p:sldId r:id="rId1"/></p:presentation>');
+  zip.file('ppt/_rels/presentation.xml.rels', '<Relationships><Relationship Id="rId1" Type="http://example.test/slide" Target="slides/slide1.xml"/></Relationships>');
+  const slide = (text) => '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ' +
+    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:sp><p:txBody><a:p><a:r><a:t>' + text + '</a:t></a:r></a:p></p:txBody></p:sp></p:sld>';
+  const files = [{ format: 'svg', path: '海报/成品.svg' }, { format: 'pptx', path: '海报/成品.pptx' }];
+  const savePptx = async (text) => {
+    zip.file('ppt/slides/slide1.xml', slide(text));
+    await ws.write(files[1].path, new Blob([await zip.generateAsync({ type: 'uint8array' })]));
+  };
+  await ws.write(files[0].path, '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  await savePptx('');
+  expect((await verifyPosterSources(files, '另给 SVG 和可编辑 PPT')).map(file => file.status)).toEqual(['failed', 'failed']);
+  await ws.write(files[0].path, '<svg xmlns="http://www.w3.org/2000/svg"><text>今日要闻</text></svg>');
+  await savePptx('今日要闻');
+  expect((await verifyPosterSources(files, '另给 SVG 和可编辑 PPT')).map(file => file.status)).toEqual(['passed', 'passed']);
+  expect(await verifyPosterSources([], '只要 PNG，不用 SVG 和 PPT')).toEqual([]);
+  const missingPptx = [{ format: 'pptx', path: undefined, status: 'failed' }];
+  expect(await verifyPosterSources([], '请给可编辑 PPT 下载')).toEqual(missingPptx);
+  expect(await verifyPosterSources([], '还要可编辑的源文件')).toEqual(missingPptx);
+});

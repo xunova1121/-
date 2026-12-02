@@ -269,6 +269,19 @@ export async function inspectReplicaWorkbook(blob, design, { signal } = {}) {
     if (['left', 'right', 'top', 'bottom'].some((side) => (cell.border?.[side]?.style || 'none') !== (edged ? 'thin' : 'none')))
       issues.push('实际单元格边框不一致：' + cellKey(c));
   }
+  const grid = design.grid;
+  let missingGridBorder;
+  for (let r = grid.r; r < grid.r + grid.rs && !missingGridBorder; r++) {
+    for (let c = grid.c; c < grid.c + grid.cs; c++) {
+      const cell = sheet.getCell(r, c);
+      if (cell.master.address !== cell.address || cells.has(`${r}:${c}`)) continue;
+      if (['left', 'right', 'top', 'bottom'].some((side) => cell.border?.[side]?.style !== 'thin')) {
+        missingGridBorder = cell.address;
+        break;
+      }
+    }
+  }
+  if (missingGridBorder) issues.push('空白格缺少网格边框：' + missingGridBorder);
   if (
     metrics.widths.some((w, i) => Math.abs(sheet.getColumn(i + 1).width - w) > 0.02) ||
     metrics.heights.some((h, i) => Math.abs(sheet.getRow(i + 1).height - h) > 0.02)
@@ -276,13 +289,16 @@ export async function inspectReplicaWorkbook(blob, design, { signal } = {}) {
     issues.push('实际行高列宽与原图比例不一致');
   if (sheet.pageSetup.fitToWidth !== 1 || sheet.pageSetup.fitToHeight !== 1 || sheet.pageSetup.orientation !== (metrics.landscape ? 'landscape' : 'portrait'))
     issues.push('实际打印方向或单页设置不一致');
+  const printArea = `A1:${letter(design.columns.length)}${design.rows.length}`;
+  if (sheet.pageSetup.printArea?.replace(/\$/g, '') !== printArea || sheet.pageSetup.paperSize !== 9) issues.push('实际A4打印范围未覆盖完整表格：' + printArea);
   if (issues.length) throw fail(issues.slice(0, 5).join('；'), 'TABLE_REPLICA_READBACK');
   return {
     state: 'passed',
     columns: design.columns.length,
     rows: design.rows.length,
     merges: expected.length,
-    clearedCells: design.cells.filter((c) => c.erased).length
+    clearedCells: design.cells.filter((c) => c.erased).length,
+    printArea
   };
 }
 
@@ -374,9 +390,13 @@ export async function restoreSpreadsheet(ctx, { sourcePath, path, requirements =
     const design = normalizeTableReplica(raw, request);
     const pixels = tableGridEvidence(inspected.frame, design);
     const { blob: result } = await makeReplicaWorkbook(design, { signal });
-    const readback = await inspectReplicaWorkbook(result, design, { signal });
     assertScope();
     const target = await ws.write(path, result);
+    assertScope();
+    const saved = await ws.readBlob(target.path);
+    assertScope();
+    const readback = await inspectReplicaWorkbook(saved, design, { signal });
+    assertScope();
     const folder = `.workflows/spreadsheets/${crypto.randomUUID()}`;
     const report = {
       version: 1,
@@ -397,7 +417,7 @@ export async function restoreSpreadsheet(ctx, { sourcePath, path, requirements =
       path: target.path,
       validation: { format: 'xlsx', readback: 'passed', replica: report.status, sourceGrid: pixels.state, visual: 'not_checked' }
     });
-    const comparison = await compareReplica(ctx, result, source, design, { ...execution, requirements: request });
+    const comparison = await compareReplica(ctx, saved, source, design, { ...execution, requirements: request });
     assertScope();
     if (comparison.pdf) await ws.write(`${folder}/preview.pdf`, comparison.pdf);
     const { pdf, ...visual } = comparison;

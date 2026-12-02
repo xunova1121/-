@@ -126,3 +126,20 @@ it('改标题复用保存的设计和原底图，保留尺寸与原文件，不�
   await ws.write('海报回归/编辑底图.png', png(257, 256));
   await expect(tool.run({ source_path: first.designPath, title: '不得偷偷换底图' })).rejects.toMatchObject({ code: 'POSTER_BACKGROUND_CHANGED' });
 });
+
+it('实际生成的海报仅通知一张 PNG，并读回可编辑的两份源文件', async () => {
+  const onImage = vi.fn();
+  const tool = createPosterTool({
+    renderPoster: async () => ({ blob: png(512, 768), fontCheck: { status: 'passed' } }),
+    onImage
+  });
+  const receipt = JSON.parse(await tool.run(
+    { title: '考勤简报', width: 512, height: 768 },
+    { executionScope: {}, rawRequestText: '一张海报，附 SVG 和可编辑 PPT' }
+  ));
+  expect(receipt.status).toBe('complete');
+  expect(receipt.sourceCheck).toMatchObject([{ format: 'svg', status: 'passed' }, { format: 'pptx', status: 'passed' }]);
+  expect(onImage).toHaveBeenCalledTimes(1);
+  expect(onImage).toHaveBeenCalledWith(expect.any(String), receipt.delivery.primaryPath);
+  expect(receipt.delivery.sourceFiles).toEqual(expect.arrayContaining(receipt.sourceCheck.map(file => file.path)));
+});
