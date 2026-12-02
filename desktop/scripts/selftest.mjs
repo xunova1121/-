@@ -8935,7 +8935,11 @@ section('唱段：照着歌对口型、不配音、合成用歌本身');
   // ── 体检 ──
   {
     const q = await import('../core/pipeline/quality.js');
-    const base = store.read(p.id);
+    /**
+     * ⚠ 歌要**在这里**给上。原来靠的是上面端到端那段挂上去的 —— 而那段只在有 FFmpeg 时跑，
+     * CI 的第一轮自检没有 FFmpeg，于是"片子对得上时不报"在那儿红了（被报成了"没有歌"）。
+     */
+    const base = { ...store.read(p.id), song: { path: '/song.mp3', name: 'song.mp3' } };
     const shots = base.shots.map((s) => ({ ...s, videoPath: '/v.mp4', audioPath: s.id === 'x2' ? '/a.wav' : null }));
     const ids = (proj) => q.audit(proj).items.map((i) => i.id);
     const good = ids({ ...base, shots: shots.map((s) => (s.sing ? { ...s, videoSing: { ...s.sing } } : s)) });
