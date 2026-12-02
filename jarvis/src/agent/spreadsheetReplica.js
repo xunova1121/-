@@ -269,6 +269,19 @@ export async function inspectReplicaWorkbook(blob, design, { signal } = {}) {
     if (['left', 'right', 'top', 'bottom'].some((side) => (cell.border?.[side]?.style || 'none') !== (edged ? 'thin' : 'none')))
       issues.push('实际单元格边框不一致：' + cellKey(c));
   }
+  const grid = design.grid;
+  let missingGridBorder;
+  for (let r = grid.r; r < grid.r + grid.rs && !missingGridBorder; r++) {
+    for (let c = grid.c; c < grid.c + grid.cs; c++) {
+      const cell = sheet.getCell(r, c);
+      if (cell.master.address !== cell.address || cells.has(`${r}:${c}`)) continue;
+      if (['left', 'right', 'top', 'bottom'].some((side) => cell.border?.[side]?.style !== 'thin')) {
+        missingGridBorder = cell.address;
+        break;
+      }
+    }
+  }
+  if (missingGridBorder) issues.push('空白格缺少网格边框：' + missingGridBorder);
   if (
     metrics.widths.some((w, i) => Math.abs(sheet.getColumn(i + 1).width - w) > 0.02) ||
     metrics.heights.some((h, i) => Math.abs(sheet.getRow(i + 1).height - h) > 0.02)
