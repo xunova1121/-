@@ -137,6 +137,9 @@ export function fileSegment(text, offset = 0, n = READ_PAGE_CHARS) {
  * @param {((p: { system: string, prompt: string, signal?: AbortSignal }) => Promise<string>) | null} [ctx.llm]  深度调研用的大模型（内置演示时为空）
  * @param {(html: string) => Promise<Uint8Array>} [ctx.toPdf]  桌面版：排好版的 HTML 直接转 PDF
  */
+// 用户在更正以前说过的事
+const CORRECTION = /改成|改为|换成|改叫|不是|说错|错了|更正|纠正|现在(?:想|定|改|觉得)|想法|定了|决定|最终|还是叫|应该是|其实是/;
+
 export function createTools(ctx) {
   const navigation=createDocumentNavigation({parse:(blob,name,options)=>parseOfficeFile(blob,name,{...options,convertLegacyDoc:ctx.convertLegacyDoc})});
   const fileAccess=createDocumentFileAccess(navigation,fileSegment,{legacyDoc:Boolean(ctx.convertLegacyDoc)});
@@ -184,9 +187,10 @@ export function createTools(ctx) {
       input_schema: S({
         content: str('要记住的一句话，用第三人称陈述，如“用户喜欢简洁的回答”'),
         category: { type: 'string', enum: ['profile', 'preference', 'fact', 'goal', 'lesson', 'other'], description: 'profile 身份 / preference 偏好 / fact 事实 / goal 目标 / lesson 用户纠正过的做事方式（经验教训）' },
-        importance: { type: 'integer', minimum: 1, maximum: 5, description: '重要度 1–5，身份信息和明确的长期偏好给 4–5' }
+        importance: { type: 'integer', minimum: 1, maximum: 5, description: '重要度 1–5，身份信息和明确的长期偏好给 4–5' },
+        replaces: { type: 'array', items: { type: 'string' }, maxItems: 10, description: '用户更正了以前说过的事（改了名字、日期、主意等）时：先用 recall 查到旧说法，把它们的记忆 id 填在这里，旧说法作废、移进归档，以后不再拿出来' }
       }, ['content']),
-      run: async ({ content, category, importance }, { sessionId, requestText, rawRequestText } = {}) => {
+      run: async ({ content, category, importance, replaces }, { sessionId, requestText, rawRequestText } = {}) => {
         const currentSession = sessionId ? await sessions.get(sessionId) : null;
         const said = requestText || rawRequestText || [...(currentSession?.messages || [])].reverse().find(message=>message.role==='user')?.content || '';
         const preference = category === 'preference' || preferenceClaim(content, category);
@@ -196,7 +200,11 @@ export function createTools(ctx) {
           const l = await memory.addLesson(content, said);
           return `已记为经验教训（${l.content}），以后的对话会带上。`;
         }
-        const m = await memory.remember(content, category, {importance,source:explicit?'用户明确指令经工具记录':'模型工具记录，待核实',evidence:String(said).slice(0,500)});
+        // 用户亲口更正（改成、不是、说错、现在想、定了……）才作废旧说法；模型自己推测的不动已确认的记录（2026-12-02 小宝名字几套说法并存）
+        const correcting = Array.isArray(replaces) && replaces.length > 0 && (explicit || CORRECTION.test(said));
+        const m = await memory.remember(content, category, {importance,source:explicit||correcting?'用户明确指令经工具记录':'模型工具记录，待核实',evidence:String(said).slice(0,500),replaces:correcting?replaces:[]});
+        const replacedNote = m.replaced?.length ? `已作废旧说法：${m.replaced.map((x) => `「${x}」`).join('、')}（移进归档，以后不再拿出来）。` : '';
+        if (replacedNote) return `已记录（${m.content}）。${replacedNote}`;
         return m.action === 'NOOP' ? `这条已经记得（${m.content}），已刷新。`
           : m.action === 'UPDATE' ? `已更新记忆：「${m.previous}」→「${m.content}」（旧的保留为历史）。`
             : `已记录（${m.content}）${m.pending?'，待结合用户原话核实':''}。`;

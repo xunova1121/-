@@ -138,7 +138,26 @@ export async function decide(content, category, existing, vec = null) {
  * @param {{ importance?: number, source?: string }} [o]
  * @returns {Promise<object>} 记忆，带 action 字段说明发生了什么
  */
-export async function remember(content, category = 'fact', { importance = 3, source = 'tool', evidence = '', sessionId = null } = {}) {
+export async function remember(content, category = 'fact', { importance = 3, source = 'tool', evidence = '', sessionId = null, replaces = [] } = {}) {
+  const saved = await rememberOne(content, category, { importance, source, evidence, sessionId });
+  if (!Array.isArray(replaces) || !replaces.length || saved.pending) return saved;
+  // 用户更正了以前的说法：被点名的旧记忆作废（移进归档），新记忆记下它取代了谁（2026-12-02）
+  const t = now();
+  const replaced = [];
+  for (const id of replaces.slice(0, 10)) {
+    const old = id && id !== saved.id ? await memories.get(id) : null;
+    if (!old || old.validTo) continue;
+    await memories.put({ ...old, validTo: t, supersededBy: saved.id });
+    replaced.push(old.content);
+  }
+  if (!replaced.length) return saved;
+  const current = await memories.get(saved.id);
+  if (current) await memories.put({ ...current, history: [...(current.history || []), ...replaced.map((text) => ({ content: text, until: t }))].slice(-10) });
+  await log('memory', `更正记忆：${replaced.join('；')} → ${saved.content}`);
+  return { ...saved, replaced };
+}
+
+async function rememberOne(content, category, { importance, source, evidence, sessionId }) {
   if (category === 'doc_style') {
     const recorded = await documentStyles.learn([evidence]);
     if (!recorded.length) throw Object.assign(new Error('写作偏好需要用户明确的长期文档要求原话'), { kind: 'input', code: 'DOC_STYLE_SOURCE' });

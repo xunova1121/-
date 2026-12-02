@@ -1,3 +1,4 @@
+import { diagnosticsReport } from '../shared/diagnosticsLog.js';
 import { createDeepseekVoiceRoute } from './deepseekVoice.mjs';
 import { createTenderCenter } from './tenderCenter.mjs';
 import { createTenderRoutes } from './tenderRoutes.mjs';
@@ -514,6 +515,14 @@ export function createServerMode({ dataDir, password, maxRunning = 2, runner: in
       const wantsSse = url.searchParams.get('stream') === '1' && /text\/event-stream/i.test(String(req.headers.accept || '')) && !started.joined && !started.duplicate;
       if (wantsSse) streamEvents(req, res, started.id, 0, false, started);
       else json(res, 200, started);
+      return true;
+    }
+    // 诊断信息：只给主人看（评测账号、其他成员看不到别人的任务）
+    if (pathname === '/api/server/diagnostics' && req.method === 'GET') {
+      if (principal.role === 'evaluation') { json(res, 403, { error: '评测账号不能导出诊断信息' }); return true; }
+      let version = null;
+      try { version = fs.readFileSync(path.join(appDir, 'VERSION'), 'utf8').trim(); } catch { /* 不是用安装包装的 */ }
+      json(res, 200, diagnosticsReport({ source: 'server', version, tasks: runner.diagnostics() }));
       return true;
     }
     if (pathname === '/api/tasks' && req.method === 'GET') { json(res, 200, runner.list().filter(row => principal.role !== 'evaluation' || accessRoutes.owned(principal, row))); return true; }

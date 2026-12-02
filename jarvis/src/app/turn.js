@@ -1,3 +1,4 @@
+import { withDiagnostics } from './localDiagnostics.js';
 import { noteTaskFile, taskFileDelivery } from '../agent/taskFileReceipts.js';
 import { nestFileScope } from './nestFileScope.js';
 import { localLookup } from './lookup.js';
@@ -527,7 +528,7 @@ export function createTurn(app) {
             ctrl.signal.removeEventListener('abort', cancel);
           }
         },
-        emit: app.turnEvents(turn, st, { bubble, speech, cards, doneSteps, model })
+        emit: withDiagnostics(app.turnEvents(turn, st, { bubble, speech, cards, doneSteps, model }))
       });
       if (turn.fileScope === 'server' && !result.fileDelivery && !turn.fileVersions?.size) turn.fileScope = null;
       for (const version of result.fileDelivery?.files || []) noteTaskFile(turn, version);

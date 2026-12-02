@@ -30,6 +30,7 @@ import { ocrLine, recognizeText } from '../src/llm/ocr.js';
 import { projectExecutionTool } from './projectExecution.mjs';
 import { renderOffice } from './officeRender.mjs';
 import { createTaskTiming } from '../shared/taskTiming.js';
+import { createDiagnosticsLog } from '../shared/diagnosticsLog.js';
 import { hedgeFor } from '../src/agent/hedgedRequest.js';
 import { createHash } from 'node:crypto';
 import { createDocumentReviewer } from '../src/llm/documentReviewer.js';
@@ -218,7 +219,10 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
   }
   const recovered = recover();
 
+  // 最近 30 次任务的诊断摘要（只记白名单字段，不记对话内容和密钥），设置里可导出（2026-12-02）
+  const diagnostics = createDiagnosticsLog({ now });
   function record(task, e) {
+    diagnostics.event(task.id, e);
     if (e.type === 'conversation_title' && !task.suggestedTitle) task.suggestedTitle = e.title;
     task.timing?.event(e);
     if (e.type === 'diagnostic' && e.phase === 'model_start') {
@@ -693,6 +697,7 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
       return visible(t) && { id: t.id, sessionId: t.sessionId, evaluationId: t.evaluationId || null, text: t.text, status: t.status, seq: t.seq, ...(t.followupTaskId && { followupTaskId: t.followupTaskId }), files: [...t.files], error: t.error || '', errorKind: t.errorType || '', review: t.review ?? null, timing: t.timing.snapshot(), createdAt: t.createdAt, startedAt: t.startedAt ?? null, endedAt: t.endedAt ?? null };
     },
     list() { return [...tasks.keys()].map((id) => this.get(id)).filter(Boolean); },
+    diagnostics: () => diagnostics.snapshot(),
     /** 全部用户正在做或排队的任务数（只给服务器自身用：自动更新据此等任务做完再重启，不返回任何内容） */
     activeCount() { return [...tasks.values()].filter((t) => t.status === 'running' || t.status === 'queued').length; },
     events(id, after = 0) { const t = tasks.get(id); return visible(t) ? t.events.filter(e => e.seq > after) : null; },

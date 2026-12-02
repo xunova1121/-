@@ -257,6 +257,7 @@ export function createServerClient({ base, token = '', fetchImpl = (...a) => glo
     workshopTvSources: (signal) => quickRead('/api/server/workshop-tv-sources', { signal }),
     syncWorkshopTvSources: (body, signal) => req('/api/server/workshop-tv-sources/sync', { method: 'POST', body, signal }),
     status: (signal) => quickRead('/api/server/status',{signal}),
+    diagnostics: () => req('/api/server/diagnostics'),
     async getConfig() {
       const config = await quickRead('/api/server/config');
       const current = loadServerSettings();

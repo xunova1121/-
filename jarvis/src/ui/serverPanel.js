@@ -1,4 +1,7 @@
 import { createServerUsersPanel } from './serverUsersPanel.js';
+import { saveFile } from './saveFile.js';
+import { localDiagnostics } from '../app/localDiagnostics.js';
+import { diagnosticsReport } from '../../shared/diagnosticsLog.js';
 /**
  * 设置 → 服务器模式：填网址和访问密码登录；开关；把本机的模型设置（含密钥）传到服务器。
  * 开关切换后重新加载页面：对话列表要换成服务器上的（或换回本机的）。
@@ -83,6 +86,20 @@ export function initServerPanel({ getLlmConfig, toast, reload = () => location.r
     if (!cfg.enabled || !cfg.token) return;
     try { $('#server-version').textContent = verLine(await client().updateInfo()); } catch { /* 旧版服务器没有这个接口 */ }
   }
+  // 导出诊断信息：连着服务器导出服务器上的，否则导出本机的；只有模型、用时、工具成败和出错类型，不含对话内容和密钥（2026-12-02）
+  $('#btn-diagnostics')?.addEventListener('click', async () => {
+    const btn = $('#btn-diagnostics');
+    btn.disabled = true;
+    try {
+      const report = loadServerSettings().enabled && loadServerSettings().token ? await client().diagnostics() : diagnosticsReport({ source: 'local', tasks: localDiagnostics.snapshot() });
+      const stamp = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).replace(/[-: ]/g, '').slice(0, 12);
+      say(await saveFile(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), `未央诊断-${stamp}.json`) + `（最近 ${report.tasks?.length ?? 0} 次任务）`);
+    } catch (error) {
+      say(`导出诊断信息失败：${error.message}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
   $('#btn-server-update').addEventListener('click', async () => {
     if (!loadServerSettings().token) { say('请先登录'); return; }
     const btn = $('#btn-server-update');
