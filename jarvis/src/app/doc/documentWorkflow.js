@@ -105,7 +105,8 @@ export function createDocumentWorkflow(app) {
       if (prepareOnly) return { ...resultSummary(state), plan: state.plan };
       if (state.phase === 'new' || state.phase === 'planned') {
         state.draft = await draftDocument(state, ask, execution);
-        if (DECISION_DOCUMENT.test(String(state.input.task))) state.draft = numberHeadings(state.draft);
+        if (DECISION_DOCUMENT.test(String(state.input.task)) && ['docx', 'pdf', 'md', 'html'].includes(state.input.format))
+          state.draft = numberHeadings(state.draft);
         state.original = state.draft;
         state.phase = 'drafted';
         await save();
@@ -287,10 +288,10 @@ async function draftBySections(state, outline, ask, execution) {
 /**
  * Word / PDF / 网页 / Markdown：交给模型一次写完整篇，不塞写作规矩、不先推演、不拆块分头写
  * （2026-12-01 用户：条条框框非得限制他？该怎么写交给大模型就可以了。原来每节带约 4500 字规矩、拆 5 块并行写，
- * 写出来口气别扭、前后重复、编号各编各的）。PPT、Excel 仍走原流程。
+ * 写出来口气别扭、前后重复、编号各编各的）。2026-12-02 用户“所有修复”：PPT、Excel 也一样，只告诉模型生成器要的格式。
  */
 export function freeWriting(state) {
-  return !state.staged && ['docx', 'pdf', 'md', 'html'].includes(state.input.format);
+  return !state.staged && ['docx', 'pdf', 'md', 'html', 'pptx', 'xlsx'].includes(state.input.format);
 }
 
 const DONE_MARK = '<<<全文完>>>';
@@ -300,21 +301,32 @@ const FREE_SYSTEM = `你是资深的文档撰稿人。按这类文档在国内�
 export function looksCut(text) {
   if (String(text).includes(DONE_MARK)) return false;
   const tail = String(text).trimEnd();
-  return Boolean(tail) && !/[。！？；：”’）)|*\]】》.!?`]$/.test(tail);
+  // 模型单次输出上限通常在几千字以上，写得短的不可能是被截断；PPT 要点、Excel 表格行本来就不带句号（2026-12-02 两页 PPT 被误接成六页）
+  if (Array.from(tail).length < 6000) return false;
+  const last = tail.split('\n').at(-1).trim();
+  if (/^(?:[-*+]\s|\d+[.、]\s?|\||#)/.test(last)) return false;
+  return !/[。！？；：”’）)|*\]】》.!?`]$/.test(tail);
 }
 
 /** 一次写完；模型单次输出有上限，没写到结束标记就接着写（最多再接 4 次） */
+// 生成器只认这些格式，其余怎么写交给模型
+const FORMAT_NOTE = {
+  pptx: '这是一份演示文稿：每页用 ## 开头写这一页的标题，页内内容简洁；第一页是标题页。',
+  xlsx: '这是一份 Excel：每个工作表用 ## 工作表名 开头，内容写成 Markdown 表格；需要计算的单元格写公式，以 = 开头。'
+};
+
 async function writeWhole(state, ask, execution) {
   execution.progress?.('撰写全文…');
+  const system = FORMAT_NOTE[state.input.format] ? `${FREE_SYSTEM}\n${FORMAT_NOTE[state.input.format]}` : FREE_SYSTEM;
   const material = state.input.material ? `\n\n用户提供的材料：\n${state.input.material}` : '';
-  let text = await ask('drafting', { system: FREE_SYSTEM, prompt: `用户的要求：\n${state.input.task}${material}` }, { timeoutMs: 600000 });
+  let text = await ask('drafting', { system, prompt: `用户的要求：\n${state.input.task}${material}` }, { timeoutMs: 600000 });
   for (let round = 0; round < 4 && looksCut(text); round++) {
     execution.progress?.('接着往下写…');
     const headings = [...text.matchAll(/^#{1,3}\s+.+$/gm)].map((m) => m[0]).join('\n');
     const more = await ask(
       'drafting',
       {
-        system: FREE_SYSTEM,
+        system,
         prompt: `用户的要求：\n${state.input.task}${material}\n\n你正在写这份文档，写到一半中断了。已经写好的标题：\n${headings}\n\n已写内容的最后一段：\n${text.slice(-3000)}\n\n从中断的地方接着往下写，不要重复已经写过的内容，不要重写文档标题。`
       },
       { timeoutMs: 600000 }

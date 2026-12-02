@@ -1,3 +1,4 @@
+import { isCannedRefusal, mayBeRefusal, REFUSAL_GIVE_UP } from './cannedRefusal.js';
 import { PHONE_GUIDANCE } from '../../shared/phoneControl.js';
 import { isRetrievalStop } from '../../shared/retrievalStop.js';
 import { DOCUMENT_TASK_CORE, documentRouteNote } from './documentToolProfile.js';
@@ -512,6 +513,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
   let cur = { adapter, model };
   let upgraded = false, upgradeCalls = 0;
   const backups = [...fallbacks];
+  let refusalRetries = 0; // 客套拒答后已补救几次（换备用模型、精简上下文）
   let reminded = 0; // 上次中途提醒时调用了几次工具
   let currentRequest = userText;
   let lookupFinal = false, lookupJudged = false;
@@ -630,6 +632,8 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
     // 收尾核对之后的步骤：整段写完再显示——模型把刚才的答案又写一遍、或只回一句“收到”的，不显示（评测里出现过答案重复两遍）
     let held = '';
     const repositoryStream = review.repositoryStream();
+    // 还没调过工具时，回答开头像拒答就先攒着：是服务商的客套拒答就不显示（见 cannedRefusal.js）
+    let opening = toolCount === 0 ? '' : null;
     const guardedAnswer = review.guardsAnswer();
     const lookupEnabled = Boolean(lookupModel) && (infoPrompt || todayNewsIntent(requirementText)) && !light && !images.length && !codeWork?.enabled;
     const phase = lookupPhase({ enabled: lookupEnabled, step, closing, preFound, messages: convo, final: lookupFinal });
@@ -657,7 +661,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
       if (!review.report().answerIssues.some((issue) => !SOFT_ANSWER_RULES.has(rewriteRule(issue))) && !review.report().calculationIssue && !review.report().visualIssue) releaseHeld();
     };
     const acceptVisible = fragment => {
-      const { text, hint } = stripper.push(fragment);
+      let { text, hint } = stripper.push(fragment);
       if (hint) emit({type:'emotion',value:hint});
       if (!text) return;
       if (holding) {
@@ -666,6 +670,12 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
         if (!held && !selectingTrash) emit({ type: 'tool_progress', id: 'answer-check', text: HOLD_NOTE });
         held += text;
         return;
+      }
+      if (opening !== null) {
+        opening += text;
+        if (mayBeRefusal(opening)) return;
+        text = opening;
+        opening = null;
       }
       const visible = repositoryStream.push(text);
       if (visible) showText(visible);
@@ -771,6 +781,48 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
       request.dispose();
     }
     if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    let refusedText = null;
+    if (opening !== null) {
+      const tail = !r.toolCalls.length && r.stop !== 'pause_turn' ? stripper.flush() : { text: '' };
+      if (tail.hint) emit({ type: 'emotion', value: tail.hint });
+      const whole = opening + (tail.text || '');
+      opening = null;
+      if (!r.toolCalls.length && isCannedRefusal(whole)) refusedText = whole;
+      else if (whole) {
+        const visible = repositoryStream.push(whole);
+        if (visible) showText(visible);
+      }
+    } else if (holding && toolCount === 0 && !r.toolCalls.length && isCannedRefusal(held)) {
+      // 要先核对再显示的回答（数字、天气、新闻等）整段攒在 held 里，同样要认
+      refusedText = held;
+      held = '';
+    }
+    if (refusedText !== null) {
+      emit({ type: 'diagnostic', phase: 'canned_refusal', model: cur.model, text: refusedText.slice(0, 60) });
+      // 先换备用模型；没有备用的或备用也拒，就去掉较早的对话再试一次；还不行就说实话
+      if (refusalRetries < 2 && backups.length) {
+        refusalRetries++;
+        const next = backups.shift();
+        emit({ type: 'fallback', from: cur.model, to: next.model, reason: '服务商内容审核拒答，换备用模型' });
+        cur = next;
+        step--;
+        continue;
+      }
+      if (refusalRetries < 3 && history.length > 4) {
+        refusalRetries = 3;
+        const users = convo.slice(0, history.length).map((m, i) => (m.role === 'user' ? i : -1)).filter((i) => i >= 0);
+        const cut = users.length > 2 ? users.at(-2) : 0;
+        if (cut > 0) {
+          convo.splice(0, cut);
+          history = history.slice(cut);
+          emit({ type: 'tool_progress', id: 'refusal', text: '被服务商内容审核拦下，去掉较早的对话再试一次' });
+          step--;
+          continue;
+        }
+      }
+      emit({ type: 'text', delta: REFUSAL_GIVE_UP });
+      return { text: REFUSAL_GIVE_UP, toolCalls: toolCount, refused: true };
+    }
     if (!r.toolCalls.length && r.stop !== 'pause_turn') {
       const rest = stripper.flush();
       if (rest.hint) emit({ type: 'emotion', value: rest.hint });

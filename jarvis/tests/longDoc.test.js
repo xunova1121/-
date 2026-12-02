@@ -180,13 +180,15 @@ describe('写作规范', async () => {
     expect(detectGenre('智慧园区建设方案（征求意见稿）')?.id).toBe('plan');
     expect(detectGenre('随便写点东西')).toBe(null);
   });
-  it('列大纲带上文种结构，逐节写带上写法，读者带上检查清单', async () => {
+  // 2026-12-02 用户：条条框框别限制模型、所有修复——逐节写和读者试读不再带写法规矩和风格清单（原断言要求带上）
+  it('列大纲带上文种结构；逐节写、读者试读不带写法规矩', async () => {
     const { llm, calls } = fakeLlm();
     const { writeLongDocument } = await import('../src/agent/longDoc.js');
     await writeLongDocument({ task: '写一份项目建议书', llm });
     expect(calls.find((c) => c.prompt.includes('列出文档大纲')).prompt).toContain('项目建议书 / 可行性研究报告');
-    expect(calls.find((c) => c.prompt.includes('现在只写第')).prompt).toContain(METHOD.slice(0, 20));
-    expect(calls.find((c) => c.system.includes('目标读者')).prompt).toContain(CHECKLIST.slice(0, 10));
+    expect(calls.find((c) => c.prompt.includes('现在只写第')).prompt).not.toContain(METHOD.slice(0, 20));
+    expect(calls.find((c) => c.prompt.includes('现在只写第')).prompt).not.toMatch(/50–120 字|加粗一句/);
+    expect(calls.find((c) => c.system.includes('目标读者')).prompt).not.toContain(CHECKLIST.slice(0, 10));
   });
 });
 

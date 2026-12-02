@@ -5,9 +5,13 @@ export const LOOKUP_KINDS = ['weather', 'sports_live', 'sports_news', 'news', 'm
 const META = /^(?:(?:未央|你|你的|这个|这|查个|发个|发|查|今日|今天|新闻|体育资讯|体育新闻|体坛动态|天气|行情|汇率|比分|赛程|查询))*?(?:(?:怎么|为什么|咋)(?:这么|那么)?慢|(?:这么|那么|太)慢|还没好|还没查完|还没结束|在干嘛|在做什么|到底在干什么|谁让你这么做的|谁让你查的|谁让你搜的|好了吗|做完了吗|进展如何|什么进度)$/;
 const ACTION = /(?:修复|重构|开发|实现|安装|部署|删除|移动|重命名|生成|制作|创作|写一?|画一?|唱一?|翻译|总结|改写|朗读|记住|设置|定时|提醒|架构图|流程图|PPT|Word|Excel|文档|论文|方案|代码|工具说明|功能设计|接口设计|新闻稿)/i;
 const SPORT = /体育|体坛|足坛|篮坛|足球|篮球|网球|乒乓|羽毛球|排球|世界杯|奥运|NBA|CBA|F1|英超|欧冠|中超|比赛|赛事/i;
-const NEWS = /资讯|新闻|消息|动态|转会|伤病|早报|晚报|头条/;
+const NEWS = /资讯|新闻|消息|动态|转会|伤病|早报|晚报|头条|(?:圈|界|行业|国内|国际|世界|最近|今天|今日).{0,4}发生了(?:什么|啥)|有(?:什么|啥)大事|热搜/;
+// 联赛、球队名配上时间类问法也是查赛程（2026-12-02 复查：“明天欧冠几点开始”“国足今晚踢谁”“今晚NBA湖人对谁”“足彩今天哪几场”都被当成一般查询）
+const LEAGUE_OR_TEAM = /欧冠|英超|西甲|德甲|意甲|法甲|中超|中甲|亚冠|欧联|欧协联|世界杯|欧洲杯|亚洲杯|美洲杯|世预赛|预选赛|国足|国家队|NBA|CBA|WNBA|足彩|竞彩|皇马|巴萨|曼城|曼联|利物浦|阿森纳|切尔西|热刺|拜仁|多特|尤文|国米|米兰|巴黎|湖人|勇士|凯尔特人|火箭|泰山|海港|申花|国安|三镇/i;
+const WHEN_PLAY = /几点|什么时候|哪天|几号|今晚|明晚|今天|明天|踢|打谁|对谁|对手|几场|开打|开始|直播|赛程|比赛/;
 const withoutNegativeScores = text => text.replace(/(?:不要|不用|不需要|别|无需|不想看)(?:再|给我|推|推荐|看|查|提供|报|写|显示|的|\s)*(?:(?:比分|赛程|赛果|对阵|比赛结果)(?:和|、|与|及|\/|\s)*)+/g, '');
-const LIVE = /比分|赛程|赛果|对阵|比赛结果|几比几|谁赢|开球|(?:什么|哪些|有没有|剩余|剩下|未开赛|正在进行).{0,5}(?:比赛|球赛)|现在有什么球/;
+const LIVE_WORDS = /比分|赛程|赛果|对阵|比赛结果|几比几|谁赢|开球|(?:什么|哪些|有没有|剩余|剩下|未开赛|正在进行).{0,5}(?:比赛|球赛)|现在有什么球|有球看|今晚有球/;
+const LIVE = { test: (t) => LIVE_WORDS.test(t) || (LEAGUE_OR_TEAM.test(t) && WHEN_PLAY.test(t)) };
 const dateMode = text => /昨天|昨日|前天|上周|去年|历史新闻|20\d{2}[年/-]/.test(text) ? 'specified' : /今天|今日/.test(text) ? 'today' : /最近|近期|体育|体坛|转会|伤病/.test(text) ? 'recent24h' : 'today';
 /**
  * 新闻里点名的具体对象（国家/地区、人物、公司、事件、汇总以外的领域、球队球员）。
@@ -48,11 +52,11 @@ function sportsParams(text) {
   return params;
 }
 export const LOOKUP_RULES = [
-  { id: 'weather', kind: 'weather', test: t => /天气|气温|下雨|下雪|空气质量|带伞|集团年天气/.test(t), params: t => ({ ...(t === '集团年天气' ? { city: '南京', alias: 'user_confirmed_typo' } : {}), dateMode: dateMode(t) }) },
+  { id: 'weather', kind: 'weather', test: t => /天气|气温|下雨|下雪|空气质量|带伞|集团年天气|冷不冷|热不热|降温|升温|穿什么|刮风|大风|雾霾|紫外线|台风|冰雹/.test(t), params: t => ({ ...(t === '集团年天气' ? { city: '南京', alias: 'user_confirmed_typo' } : {}), dateMode: dateMode(t) }) },
   { id: 'sports_news', kind: 'sports_news', test: t => SPORT.test(t) && NEWS.test(t), params: t => ({ ...newsParams(t, true), includeScores: LIVE.test(withoutNegativeScores(t)) }) },
   { id: 'sports_live', kind: 'sports_live', test: t => LIVE.test(t), params: sportsParams },
   { id: 'news', kind: 'news', test: t => NEWS.test(t), params: t => newsParams(t) },
-  { id: 'market', kind: 'market', test: t => /股价|行情|大盘|收盘价|汇率|油价|金价|币价|上证|深证|沪指|深成指|创业板|A股|大A|股市|股票|持仓盈亏|港股|美股|恒生|恒指|纳斯达克|纳指|道琼斯|道指|标普|日经|黄金|兑人民币|人民币兑|(?:美元|欧元|日元|英镑|港币|港元|澳元)(?:汇率|多少|价格|今天|现在|最新|$)/.test(t), params: () => ({}) }
+  { id: 'market', kind: 'market', test: t => /股价|行情|大盘|收盘价|汇率|油价|金价|币价|上证|深证|沪指|深成指|创业板|A股|大A|股市|股票|持仓盈亏|港股|美股|恒生|恒指|纳斯达克|纳指|道琼斯|道指|标普|日经|黄金|兑人民币|人民币兑|(?:美元|欧元|日元|英镑|港币|港元|澳元)(?:汇率|多少|价格|今天|现在|最新|$)|(?<!\d)[036]\d{5}(?!\d).{0,8}(?:走势|多少钱|价格|涨|跌|K线)|比特币|以太坊|加密货币|币圈/.test(t), params: () => ({}) }
 ];
 export function lookupIntent(text = '', { history = [], preferences = [] } = {}) {
   const original = String(text).trim();

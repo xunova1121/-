@@ -18,7 +18,7 @@ import { manuscriptIssues } from '../app/doc/manuscriptChecks.js';
 
 const clip = (s, n) => (String(s).length > n ? `${String(s).slice(0, n)}…` : String(s));
 const SUMMARY_MARK = '<<<本节摘要>>>';
-import { METHOD, CHECKLIST, detectGenre, genreHint } from './writingGuide.js';
+import { detectGenre, genreHint } from './writingGuide.js';
 
 const MAX_SECTIONS = 12;
 /** 同时写几节（太多容易被服务商限流） */
@@ -221,11 +221,8 @@ ${mat}
 
 现在只写第 ${i + 1} 节「${s.heading}」${s.words ? `，约 ${s.words} 字` : ''}。要点：${s.points.join('；') || '按大纲'}。
 引用其他章节只用上面完整大纲里的序号和名称，不引用大纲里没有的章节；不提写作或讨论过程；别的节已经展开的例子这里一句带过。
-格式：第一行是“## ${s.heading}”；节内小标题用 ###（写这一小节讲什么的名称，如“5.1 总体架构”，不写成结论句）；仅在确需横向对比或列预算/排期时用 Markdown 表格（本节最多 1–2 张）；并列要点用简洁列表。
-${METHOD}
-
-要求：
-- 讲透要点但不注水：先亮判断，用 2–3 句真实业务场景或数据对比说清楚，再给明确做法；每段控制在 50–120 字（绝不写超 180 字的长文字墙），每 2–3 段加粗一句核心结论方便扫读。
+格式：第一行是“## ${s.heading}”，节内小标题用 ###。
+要求（2026-12-02 去掉写法规矩，怎么写交给模型，这里只留事实和篇幅约束）：
 - 材料里有的细节（数字、文件名称和文号、系统和模块名称、流程步骤、表格）尽量完整保留并用上；材料里的表格照样做成表格。
 - 按本节分配的字数写作，含本节标题与表格；不要超额扩写，不重复其他节，不把全文字数当成本节要求。
 - 不重复前面各节已经写过的内容，不写本节以外的内容，不写空话套话；材料没有的事实数字不得编造；可以提出标明假设的业务建议，未知事项集中说明影响，不得擅自降级明确要求。
@@ -254,7 +251,6 @@ ${clip(body, 30000)}
 - 前后矛盾：数字、说法、时间前后不一致
 - 缺内容：读者最关心的问题没回答（比如方案没写预算、计划没写负责人）
 - 太单薄：只有一句话的要点、只有观点没有依据和分析的段落
-${CHECKLIST}
 同时找出需要统一修改的地方：术语叫法、数字矛盾、重复和衔接，按原文片段给最多12条edits，find必须原样，replace不得编造事实。\n输出 JSON：{"edits":[{"find":"原文片段","replace":"改后文字","why":"原因"}],"issues":[{"type":"看不懂|缺依据|前后矛盾|缺内容|太单薄","section":"所在的一级标题","quote":"原文里一字不差的片段（10-60 字，没有就留空）","problem":"问题是什么","suggestion":"怎么改"}]}`
     }));
     const issues = (Array.isArray(j?.issues) ? j.issues : []).slice(0, 8).map((x) => ({
@@ -277,8 +273,6 @@ async function reviseSection({ sec, plan, outlineText, task, mat, llm, signal })
 文档：《${plan.title}》，大纲：
 ${outlineText}
 ${mat}
-
-${METHOD}
 
 读者试读后对「${sec.heading}」这一节提了意见：
 ${sec.issues.map((x, i) => `${i + 1}. 【${x.type}】${x.problem}${x.quote ? `（原文：“${x.quote}”）` : ''}${x.suggestion ? ` 建议：${x.suggestion}` : ''}`).join('\n')}

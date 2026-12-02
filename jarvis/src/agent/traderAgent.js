@@ -3,7 +3,7 @@
  * 每个交易日 8:45 由服务器定时任务用它出盘前早报（见 server/stockMorning.mjs）。
  * 数字只来自工具（marketTrader.js 等），判断才交给模型；不保证收益。
  */
-import { TRADER_TOOLS } from './marketTrader.js';
+import { TRADER_TOOLS } from './traderToolNames.js';
 
 export const TRADER_AGENT_ID = 'stock-trader';
 

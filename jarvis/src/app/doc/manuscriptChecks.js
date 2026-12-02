@@ -557,6 +557,7 @@ export function tableTotals(text) {
     if (totalAt < 2) continue;
     const items = rows.slice(1, totalAt);
     for (let col = 1; col < rows[totalAt].length; col++) {
+      if ([rows[totalAt][col], ...items.map((row) => row[col] ?? '')].some((cell) => /^=/.test(String(cell).trim()))) continue; // Excel 公式不算
       const total = cellRange(rows[totalAt][col]);
       const parts = items.map((row) => cellRange(row[col] ?? ''));
       if (!total || parts.some((part) => !part)) continue;

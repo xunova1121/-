@@ -1,3 +1,6 @@
+// 参数整理、校验和文件大小显示挪到 toolArgs.js（2026-12-02 首屏瘦身：界面和智能体循环只要这几个小函数，不必把全部工具拖进首屏）
+import { fmtSize } from './toolArgs.js';
+export { normalizeArgs, validateArgs, fmtSize } from './toolArgs.js';
 import { formatSearchHit } from './qianfanSearch.js';
 import { createTodayNewsTool } from './todayNews.js';
 import { imageCompositionPrompt } from './imageCompositionPrompt.js';
@@ -17,7 +20,7 @@ import { createArchitectureRevisionTool } from './architectureRevision.js';
 import { communicationPreferenceSupported } from './communicationPreferences.js';
 import { createWorkRecordsTool } from './workLedger.js';
 import { memoryProvenance } from './memoryReadTool.js';
-import { createFetchPageRun, normalizeFetchUrlArgs, fetchUrlPlan } from './fetchPageTool.js';
+import { createFetchPageRun } from './fetchPageTool.js';
 import { createDocumentTools } from './documentTools.js';
 import { searchRequest, screenSearchHits } from './retrievalQuality.js';
 import { createStockKlineTool } from './stockKline.js';
@@ -25,7 +28,6 @@ import { createMarketQuoteTool } from './marketQuote.js';
 import { createTraderTools } from './marketTrader.js';
 import { createTimeCalcTool } from './timeCalc.js';
 import { createBusinessTools } from './businessIntelligence.js';
-import { normalizeToolFormats } from './toolInputFormats.js';
 import { createSportsScoresTool } from './sportsScores.js';
 import { createHoldingTools } from './holdings.js';
 import { queryGuardTool, guardQuery } from './queryGuard.js';
@@ -845,47 +847,6 @@ export function createTools(ctx) {
 
 /** 校验参数：必填项存在、类型正确、枚举值合法 */
 /** 模型常把参数名写成别的样子：认得出来的改回正确的名字（改的是传进来的对象） */
-const ALIASES = {
-  path: ['file_path', 'filepath', 'file', 'filename', 'file_name', 'fileName', 'filePath', 'paths'],
-  content: ['text', 'body', 'data'],
-  query: ['q', 'keyword', 'keywords', 'search', 'question'],
-  url: ['link', 'href', 'uri']
-};
-export function normalizeArgs(tool, args) {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
-  const { properties = {} } = tool.input_schema ?? {};
-  for (const [k, names] of Object.entries(ALIASES)) {
-    if (!properties[k] || (args[k] !== undefined && args[k] !== '')) continue;
-    const alt = names.find((n) => !properties[n] && args[n] !== undefined && args[n] !== '');
-    if (alt === undefined) continue;
-    let v = args[alt];
-    if (Array.isArray(v) && properties[k].type === 'string') v = v[0];
-    args[k] = v;
-    delete args[alt];
-  }
-  normalizeToolFormats(tool, args);
-  return tool.name === 'fetch_url' ? normalizeFetchUrlArgs(args) : args;
-}
-
-export function validateArgs(tool, args) {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return '参数必须是对象';
-  normalizeArgs(tool, args);
-  const { properties = {}, required = [] } = tool.input_schema;
-  const got = () => { const s = JSON.stringify(args); return s === '{}' ? '（这次收到的参数是空的）' : `（这次收到的参数：${s.slice(0, 120)}）`; };
-  for (const k of required) if (args[k] === undefined || args[k] === null || args[k] === '') return `缺少必填参数 ${k}${got()}`;
-  for (const [k, v] of Object.entries(args)) {
-    const p = properties[k];
-    if (!p) continue;
-    if (p.type === 'string' && typeof v !== 'string') return `参数 ${k} 应为字符串`;
-    if (p.type === 'number' && !Number.isFinite(Number(v))) return `参数 ${k} 应为数字`;
-    if (p.enum && !p.enum.includes(v)) return `参数 ${k} 只能是 ${p.enum.join(' / ')}`;
-  }
-  if (tool.name === 'fetch_url' && tool.input_schema?.properties?.url) {
-    try { fetchUrlPlan(args); } catch (error) { return error.message; }
-  }
-  return null;
-}
-
 function formatRun(r) {
   const parts = [];
   if (r.logs?.length) parts.push(`输出：\n${r.logs.join('\n')}`);
@@ -895,6 +856,3 @@ function formatRun(r) {
   return clip(parts.join('\n'), 12000);
 }
 
-export function fmtSize(n) {
-  return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
-}

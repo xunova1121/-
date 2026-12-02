@@ -77,7 +77,9 @@ function main(args) {
     // 与 CI 相同：bash -e、在 jarvis/ 下执行、RUNNER_TEMP 指向独立临时目录
     // CI 里用 GitHub 变量算版本号的地方（如打服务器包）换成本机测试版本号
     const script = step.run.replace(/\$\{\{[\s\S]*?\}\}/g, "0.0.0-local");
-    const run = spawnSync('bash', ['-e', '-c', script], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, RUNNER_TEMP: temp, CI: '1' } });
+    // 没设系统编码时补 UTF-8，和 CI 的运行机一致：否则浏览器把中文下载文件名换成“download”（music-card 本机老失败，2026-12-02 查明）
+    const utf8 = /utf-?8/i.test(process.env.LC_ALL || process.env.LANG || '') ? {} : { LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
+    const run = spawnSync('bash', ['-e', '-c', script], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, ...utf8, RUNNER_TEMP: temp, CI: '1' } });
     results.push({ name: step.name, state: run.status === 0 ? 'passed' : 'failed', seconds: Math.round((Date.now() - begin) / 1000) });
   }
   if (args.includes('--list')) return 0;

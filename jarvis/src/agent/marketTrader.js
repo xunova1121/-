@@ -469,4 +469,4 @@ export function createTraderTools(ctx = {}) {
   return [overview, sectors, technicals, record, script];
 }
 
-export const TRADER_TOOLS = ['get_market_overview', 'get_hot_sectors', 'get_stock_technicals', 'record_market_call', 'run_market_script'];
+export { TRADER_TOOLS } from './traderToolNames.js';

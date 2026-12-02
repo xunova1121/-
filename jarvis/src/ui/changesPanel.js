@@ -6,7 +6,7 @@
  */
 import * as ws from '../agent/workspace.js';
 import * as fileHistory from '../agent/fileHistory.js';
-import { fmtSize } from '../agent/tools.js';
+import { fmtSize } from '../agent/toolArgs.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {

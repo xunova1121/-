@@ -118,9 +118,9 @@ describe('草稿判断只看用户原话，草稿阶段不自动修订', () => {
 });
 
 describe('一次写完整篇', () => {
-  it('模型单次输出被截断（没有结束标记、最后一句断在半截）才接着写；写完忘了标记不白白多调', async () => {
+  it('模型单次输出被截断（写得很长、没有结束标记、最后一句断在半截）才接着写；写完忘了标记、短文档、要点结尾都不白白多调', async () => {
     const counter = { calls: 0 };
-    const head = '# 资产平台建设方案\n\n## 一、项目概述\n\n为解决资产账实不符问题，拟建设全生命周期管理平台，平台建成后';
+    const head = '# 资产平台建设方案\n\n## 一、项目概述\n\n' + '为解决资产账实不符问题，拟建设全生命周期管理平台。'.repeat(260) + '平台建成后';
     const tail = '可实现资产从购置入账到报废核销的全过程记录。\n\n## 二、项目背景\n\n集团资产分散在各下属单位。\n<<<全文完>>>';
     const tool = toolWith([head, tail], counter);
     const out = await tool.run({ task: '做一份资产平台的建设方案', format: 'docx', path: '续写方案.docx', research: false }, { sessionId: 'whole-1', rawRequestText: '做一份资产平台的建设方案' });
@@ -146,3 +146,36 @@ describe('一次写完整篇', () => {
   });
 });
 
+// 2026-12-02：PPT 最后一行是要点、本来不带句号，被误判成写断了，两页 PPT 接着写成六页
+it('短文档、以要点或表格行结尾的不当成被截断', async () => {
+  const { looksCut } = await import('../src/app/doc/documentWorkflow.js');
+  expect(looksCut('## 分工\n\n- 复核：留下处理记录')).toBe(false);
+  expect(looksCut('正文'.repeat(4000) + '\n- 最后一条要点')).toBe(false);
+  expect(looksCut('正文'.repeat(4000) + '\n| 合计 | 100')).toBe(false);
+  expect(looksCut('正文。'.repeat(3000) + '平台建成后')).toBe(true);
+});
+
+
+// 2026-12-02 用户“所有修复”：PPT、Excel 也交给模型一次写完，只说生成器要的格式
+describe('PPT、Excel 一次写完', () => {
+  it('PPT：只调一次模型，不推演，提示只有格式说明、没有写作规矩', async () => {
+    const seen = [];
+    const tool = createTools({ llm: async (request) => { seen.push(request); return '## 季度汇报\n\n2026 年第三季度\n\n## 主要进展\n\n- 完成称重接口联调\n- 上线银行结算'; } }).find((t) => t.name === 'write_professional_document');
+    await tool.run({ task: '做一个季度汇报PPT', format: 'pptx', path: '季度.pptx', research: false }, { sessionId: 'ppt-1', rawRequestText: '做一个季度汇报PPT' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].system).toMatch(/每页用 ## 开头/);
+    expect(seen[0].system + seen[0].prompt).not.toMatch(/【写法】|写作角色|观点标题|短段为主/);
+    expect((await ws.readBlob('季度.pptx')).size).toBeGreaterThan(1000);
+  });
+
+  it('Excel：公式单元格不算“合计对不上”', async () => {
+    const { tableTotals } = await import('../src/app/doc/manuscriptChecks.js');
+    expect(tableTotals('| 科目 | 金额 |\n|---|---|\n| 软件 | 50 |\n| 实施 | 40 |\n| 合计 | =SUM(B2:B3) |')).toEqual([]);
+    const seen = [];
+    const tool = createTools({ llm: async (request) => { seen.push(request); return '## 预算\n\n| 科目 | 金额 |\n|---|---|\n| 软件 | 50 |\n| 实施 | 40 |\n| 合计 | =SUM(B2:B3) |'; } }).find((t) => t.name === 'write_professional_document');
+    await tool.run({ task: '做一个项目预算表', format: 'xlsx', path: '预算.xlsx', research: false }, { sessionId: 'xlsx-1', rawRequestText: '做一个项目预算表' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].system).toMatch(/公式，以 = 开头/);
+    expect((await ws.readBlob('预算.xlsx')).size).toBeGreaterThan(1000);
+  });
+});

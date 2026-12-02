@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { generate, parseFile, splitSlides, parseSheets, markdownToHtml, htmlToText } from '../src/agent/docs.js';
+import { generate, parseFile, parseSheets, markdownToHtml, htmlToText } from '../src/agent/docs.js';
+import { splitSlides } from '../src/agent/pptxWriter.js'; // 2026-12-02 docs.js 不再转出它（首屏瘦身），测试内容不变
 
 // ExcelJS / SheetJS 体积大，几个测试文件同时跑时第一次加载可能要好几秒：先加载好，不占用例的时间
 beforeAll(() => Promise.all([import('exceljs'), import('xlsx'), import('pptxgenjs')]), 60_000);

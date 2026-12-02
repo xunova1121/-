@@ -10,11 +10,8 @@
 import { ext, isText } from './workspace.js';
 import { parseDoc, images } from './docModel.js';
 import { htmlDocument } from './htmlWriter.js';
-import { makeDocx } from './docxWriter.js';
 import { resolveTheme, REPORT_THEMES } from './themes.js';
 import { imageInfo } from './imageInfo.js';
-import { makeXlsx, makeCsv } from './xlsxWriter.js';
-import { makePptx } from './pptxWriter.js';
 
 const MAX_CHARS = 60000;
 
@@ -236,26 +233,32 @@ export async function generate(format, { title = '未命名', content = '', them
       };
     }
     case 'docx': {
+      // 三个生成器用到时才加载（各几十 KB，加上依赖不进首屏主包，2026-12-02）
+      const { makeDocx } = await import('./docxWriter.js');
       const r = await makeDocx({ title, content, ...page, loadImage, template, issuer, docNo, kind, typography, noRules, officialRule, scale });
       return { blob: r.blob, ext: 'docx', theme, info: r.info };
     }
     case 'pptx': {
       // 政企汇报没指定配色：用科技蓝（公文主题照旧）
       const pptTheme = style === 'report' && !themeName && !theme.official ? REPORT_THEMES['tech-blue'] : theme;
+      const { makePptx } = await import('./pptxWriter.js');
       const r = await makePptx({ title, content, theme: pptTheme, subtitle, author, date, loadImage, style, expectedSlides, maxSlides, requireCover, forbidCover, typography, renderSvg, signal, pictureLayout, printFriendly });
       return { blob: r.blob, ext: 'pptx', theme: pptTheme, info: r.info };
     }
     case 'xlsx': {
+      const { makeXlsx } = await import('./xlsxWriter.js');
       const r = await makeXlsx(content, { theme, kind, sheetStyle, typography });
       return { blob: r.blob, ext: 'xlsx', theme, info: r.info };
     }
-    case 'csv': return { blob: makeCsv(content), ext: 'csv', theme };
+    case 'csv': {
+      const { makeCsv } = await import('./xlsxWriter.js');
+      return { blob: makeCsv(content), ext: 'csv', theme };
+    }
     default: throw new Error(`不支持生成 ${format} 格式`);
   }
 }
 
-/** 幻灯片：每个 “# 标题” 开始一页（或用 --- 分页）；版式按内容自动选（见 pptxWriter.js） */
-export { splitSlides } from './pptxWriter.js';
+// splitSlides 直接从 pptxWriter.js 引用（不经 docs.js 转出，免得把 PPT 生成器带进首屏，2026-12-02）
 
 /** 表格：内容可以是 CSV 或 Markdown 表格；用 “## 工作表名” 分成多个工作表（见 sheetParse.js） */
 export { parseSheets } from './sheetParse.js';

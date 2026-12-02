@@ -2,7 +2,7 @@ import { isDiagramTool, diagramFailureDetails } from './diagramRecovery.js';
 import { uid } from './store.js';
 import { recordWorkAttempt } from './workLedger.js';
 import { rememberStyle } from './styleCheck.js';
-import { validateArgs } from './tools.js';
+import { validateArgs } from './toolArgs.js';
 import { withWebDeadline } from './retrievalBudget.js';
 import { throwControl } from '../core/networkRequest.js';
 import { errorKind } from '../core/suggest.js';

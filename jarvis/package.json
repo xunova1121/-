@@ -62,7 +62,7 @@
     "pptxgenjs": "^4.0.1",
     "quickjs-emscripten-core": "0.32.0",
     "three": "0.162.0",
-    "ws": "8.22.0",
+    "ws": "8.23.0",
     "xlsx": "npm:@e965/xlsx@0.20.3"
   },
   "overrides": {

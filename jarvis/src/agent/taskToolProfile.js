@@ -4,7 +4,7 @@ import { CORE } from './toolLoader.js';
 import { isPhoneRequest } from '../../shared/phoneControl.js';
 import { textPosterRequest, POSTER_TOOLS } from './posterRouting.js';
 import { visualSceneRequest, VISUAL_SCENE_TOOLS } from './visualSceneRouting.js';
-import { TRADER_TOOLS } from './marketTrader.js';
+import { TRADER_TOOLS } from './traderToolNames.js';
 
 // 画图类请求（2026-11-17 复查：“业务图/泳道图/思维导图”调不出画图工具，架构图请求还混进了海报工具）
 export const DIAGRAM_REQUEST = /架构图|拓扑图|部署图|组织架构|业务架构|技术架构|系统架构|关系图|业务图|流程图|泳道图|审批流|思维导图|脑图|时序图|ER图|E-R图|甘特图|数据流图|结构图|状态图|树形图|步骤图|飞轮|循环图|时间轴|时间线|大事记|象限图|四象限|漏斗图|金字塔|鱼骨图|因果图|类图|桑基|雷达图|热力图|矩形树|瀑布图|韦恩图|看板|权限矩阵|用户旅程|服务蓝图|故事地图|柱状图|条形图|折线图|饼图|环形图|散点图|气泡图|排期图|进度图/i;

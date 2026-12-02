@@ -1,5 +1,5 @@
 import { CORE } from './toolLoader.js';
-import { TRADER_TOOLS } from './marketTrader.js';
+import { TRADER_TOOLS } from './traderToolNames.js';
 
 export const AGENT_CATEGORIES = Object.freeze(['office', 'gongwen', 'image', 'research', 'life', 'mine']);
 // 复用常驻工具目录；文档模板工具虽按需加载，也是已实现的工具。

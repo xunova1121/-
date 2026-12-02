@@ -21,3 +21,11 @@ it('明确保存的用户口径先于默认规则；无关偏好不改写查询'
   expect(lookupIntent('足球赛程', { preferences }).params.window_minutes).toBe(60);
   expect(lookupIntent('体育资讯', { preferences }).kind).toBe('sports_news');
 });
+
+// 2026-12-02 复查：联赛球队配时间问法、天气口语、股票代码、币价、“某圈发生了什么”原来都被当成一般查询
+it('常见口语问法认得出类别，非查询的不误判', async () => {
+  const { lookupIntent } = await import('../src/agent/lookup/intent.js');
+  const expectKind = { 明天欧冠几点开始: 'sports_live', 国足今晚踢谁: 'sports_live', 今晚NBA湖人对谁: 'sports_live', 中超今天几场: 'sports_live', 足彩今天哪几场: 'sports_live', 今晚有球看吗: 'sports_live', 这周末北京冷不冷: 'weather', '300339最近走势': 'market', 比特币多少钱: 'market', 最近科技圈发生了什么: 'news', 今天有啥大事: 'news' };
+  for (const [text, kind] of Object.entries(expectKind)) expect([text, lookupIntent(text).kind]).toEqual([text, kind]);
+  for (const text of ['巴黎旅游攻略', '湖人队的历史', '国家队选拔方案怎么写', '帮我瞧瞧外边发生了啥']) expect([text, lookupIntent(text).kind]).toEqual([text, 'general']);
+});

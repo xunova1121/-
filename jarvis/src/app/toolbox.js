@@ -14,7 +14,6 @@ import { mergeMarketSnapshots } from '../../shared/marketSnapshot.js';
  * 智能体能用的工具：基础工具（文件、联网、文档……）+ 桌面版的电脑操作（鼠标键盘）+ MCP 连接的外部工具。
  * 也管桌面版的全局热键（呼出、紧急停止）和“本次都允许”的确认记录。
  */
-import { createTools } from '../agent/tools.js';
 import { createDesktopTools } from '../agent/desktopTools.js';
 import * as mcp from '../agent/mcpClient.js';
 import { generateImage } from '../llm/images.js';
@@ -87,6 +86,8 @@ export function createToolbox(app) {
         if (turn) app.studioActivity?.record(turn, { type: 'file', path });
       }
     };
+    // 全部工具（PPT/Word/Excel 生成器、地图、图标库……）用到时才加载，不进首屏主包（2026-12-02）
+    const { createTools } = await import('../agent/tools.js');
     return [
       ...createTools({
         ...(await lookupRuntime(app.server || `local:${workspace.mode()}:${workspace.folderName() || ''}`, app.llmConfig)),

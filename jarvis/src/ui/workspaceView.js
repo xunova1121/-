@@ -1,5 +1,5 @@
 import * as workspace from '../agent/workspace.js';
-import { fmtSize } from '../agent/tools.js';
+import { fmtSize } from '../agent/toolArgs.js';
 import { loadCatalog, patchCatalog, catalogGroups, PROCESS_FILE } from './workspaceCatalog.js';
 import { confirmTrashAll } from './workspaceTrashAll.js';
 import './workspaceView.css';
