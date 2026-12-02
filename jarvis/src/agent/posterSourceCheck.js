@@ -27,11 +27,13 @@ async function checkSource(file) {
 
 export async function verifyPosterSources(files, request, signal) {
   const checked = [];
-  for (const format of ['svg', 'pptx']) {
+  const clauses = request.split(/[，,。；;！!？?\n]/).filter(clause =>
+    !/不要|不用|无需|不需要|不(?:必|用|要)?(?:导出|生成|提供)/.test(clause));
+  const needsSvg = clauses.some(clause => /\bSVG\b/i.test(clause));
+  const needsPptx = clauses.some(clause => /\bPPTX?\b|幻灯片|PowerPoint/i.test(clause)) ||
+    (!needsSvg && clauses.some(clause => /可编辑.{0,6}(?:源[稿文件]|版|文件)/.test(clause)));
+  for (const [format, requested] of [['svg', needsSvg], ['pptx', needsPptx]]) {
     const file = files.find(item => item.format === format);
-    const name = format === 'svg' ? /\bSVG\b/i : /\bPPTX?\b|幻灯片|PowerPoint/i;
-    const requested = request.split(/[，,。；;！!？?\n]/).some(clause =>
-      name.test(clause) && !/不要|不用|无需|不需要|不(?:必|用|要)?(?:导出|生成|提供)|只(?:要|交付|给).{0,6}PNG/i.test(clause));
     if (!file && !requested) continue;
     throwControl(null, signal);
     let passed = false;

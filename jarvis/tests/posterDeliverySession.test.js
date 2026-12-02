@@ -172,5 +172,7 @@ it('按最终工作区里的字节验收源文件，空的 SVG 和 PPT 文件不
   await savePptx('今日要闻');
   expect((await verifyPosterSources(files, '另给 SVG 和可编辑 PPT')).map(file => file.status)).toEqual(['passed', 'passed']);
   expect(await verifyPosterSources([], '只要 PNG，不用 SVG 和 PPT')).toEqual([]);
-  expect(await verifyPosterSources([], '请给可编辑 PPT 下载')).toEqual([{ format: 'pptx', path: undefined, status: 'failed' }]);
+  const missingPptx = [{ format: 'pptx', path: undefined, status: 'failed' }];
+  expect(await verifyPosterSources([], '请给可编辑 PPT 下载')).toEqual(missingPptx);
+  expect(await verifyPosterSources([], '还要可编辑的源文件')).toEqual(missingPptx);
 });
