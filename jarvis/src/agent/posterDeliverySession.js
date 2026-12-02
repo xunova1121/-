@@ -7,6 +7,7 @@ import { preservePosterSource } from './posterSourceAlias.js';
 import { throwControl } from '../core/networkRequest.js';
 import { rememberDesignTask, recallDesignTask } from './designTaskMemory.js';
 import { verifyDeliveryAccess } from './deliveryAccess.js';
+import { verifyPosterSources } from './posterSourceCheck.js';
 
 const states = scopedState('files', () => new WeakMap());
 const MAX_ATTEMPTS = 3;
@@ -89,6 +90,18 @@ export function withPosterDelivery(tool, ctx, factory) {
       assertCurrent();
       if (!started && receipt.files?.some(f => f.format === 'png' && f.render === 'passed')) beginPosterAttempt();
       if (!started) task.corrections++;
+      if (tool.posterLifecycle) {
+        const checked = await verifyPosterSources(receipt.files || [], options.rawRequestText || options.requestText || '', options.signal);
+        assertCurrent();
+        receipt.sourceCheck = checked;
+        for (const { format, path, status } of checked) {
+          if (status === 'passed') continue;
+          receipt.status = 'partial';
+          receipt.files = (receipt.files || []).filter(file => file.path !== path);
+          (receipt.errors ||= []).push({ code: 'POSTER_SOURCE_INVALID', phase: 'delivery',
+            message: `${format.toUpperCase()} 源文件缺失、无法打开或没有可编辑内容` });
+        }
+      }
       try { await preservePosterSource(input, receipt, task, options, assertCurrent); }
       catch (error) {
         throwControl(error, options.signal);

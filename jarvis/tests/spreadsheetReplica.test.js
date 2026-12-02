@@ -56,13 +56,15 @@ describe('图片表格保真协议',()=>{
   expect(s.getCell('O28').value).toBe('监理单位确认：');expect(s.getImages()).toHaveLength(0);
   expect(s.pageSetup).toMatchObject({fitToWidth:1,fitToHeight:1,orientation:'landscape'});
  });
- it.each(['extra-columns','lost-merge','wrong-date','unexpected-entry','wrong-width'])('实际文件篡改能被回读拦截 %s',async kind=>{
+ it.each(['extra-columns','lost-merge','wrong-date','unexpected-entry','wrong-width','wrong-print-area','wrong-paper'])('实际文件篡改能被回读拦截 %s',async kind=>{
   const d=specimen(), {blob}=await makeReplicaWorkbook(d), b=await bookOf(blob),s=b.worksheets[0];
   if(kind==='extra-columns')s.getCell('AV6').value='';
   if(kind==='lost-merge')s.unMergeCells('B6:B7');
   if(kind==='wrong-date')s.getCell('Z2').value='考勤月份：2026年1月';
   if(kind==='unexpected-entry')s.getCell('F7').value='√';
   if(kind==='wrong-width')s.getColumn(5).width=10;
+  if(kind==='wrong-print-area')s.pageSetup.printArea='A1:E5';
+  if(kind==='wrong-paper')s.pageSetup.paperSize=1;
   await expect(inspectReplicaWorkbook(new Blob([await b.xlsx.writeBuffer()]),d)).rejects.toMatchObject({code:'TABLE_REPLICA_READBACK'});
  });
  it('等号开头原文仍是文字，无公式或网络访问',async()=>{
