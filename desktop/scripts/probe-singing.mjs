@@ -45,6 +45,19 @@
  *   --b-model <ID>       B 用的模型。走火山时必填（Seedance 1.5 pro 起，
  *                        ID 带日期后缀，从控制台原样复制 —— 我不猜）；
  *                        走百炼时默认 wan2.6-i2v
+ *   --metaso             再加一条 C：秘塔的 MiniMax H3，也把那段歌带上，三条同时发
+ *   --c-model <ID>       C 用的模型（默认 MiniMax-H3）
+ *
+ * ── C 这条在问什么 ──
+ *
+ * H3 是"全模态"的，请求里能带音频（content 里的 audio_url）。但它**拿这段音频做什么**
+ * 没查到原文：可能是照着它对口型（那就能做唱段），也可能只当音色/风格参考，
+ * 或者直接当背景音铺进去（那嘴就是它自己编的）。只有真发一次才知道 ——
+ * 所以 C 和 A 用同一张首帧、同一段歌、同一句词，放一起比。
+ *
+ * 音频那一项怎么写也没查到原文，先按 image_url 的对称写法
+ * { type: 'audio_url', audio_url: { url } } 发；被参数校验拒了（不计费）
+ * 就换 { type: 'audio_url', audio_url: '<url>' } 再试一次，两次的原话都存下来。
  *
  * ── 前提 ──
  *
@@ -71,7 +84,7 @@ const catalog = await import('../core/providers/catalog.js');
 const providers = await import('../core/providers/index.js');
 const ffmpeg = await import('../core/ffmpeg.js');
 const studio = await import('../core/pipeline/studio.js');
-const { firstMediaUrl } = await import('../core/providers/adapters.js');
+const { firstMediaUrl, readTaskState } = await import('../core/providers/adapters.js');
 const { DATA_DIR } = await import('../core/paths.js');
 
 // ─────────────────────────── 参数 ───────────────────────────
@@ -82,7 +95,7 @@ const opt = (name) => {
   const i = argv.indexOf(`--${name}`);
   return i >= 0 && argv[i + 1] != null && !argv[i + 1].startsWith('--') ? argv[i + 1] : null;
 };
-const VALUED = new Set(['--shot', '--song', '--from', '--seconds', '--lyrics', '--vibe', '--a-model', '--b-via', '--b-model']);
+const VALUED = new Set(['--shot', '--song', '--from', '--seconds', '--lyrics', '--vibe', '--a-model', '--b-via', '--b-model', '--c-model']);
 const who = argv.find((a, i) => !a.startsWith('--') && !VALUED.has(argv[i - 1]));
 
 const SHOT = opt('shot');
@@ -92,6 +105,8 @@ const GO = flag('go');
 const A_MODEL = opt('a-model') || 'wan2.6-i2v';
 const B_VIA = opt('b-via') || 'volcengine';
 const B_MODEL = opt('b-model') || (B_VIA === 'dashscope' ? 'wan2.6-i2v' : null);
+const WITH_METASO = flag('metaso');
+const C_MODEL = opt('c-model') || 'MiniMax-H3';
 
 const say = (...a) => console.log(...a);
 const hr = () => say('─'.repeat(60));
@@ -268,6 +283,30 @@ if (B_VIA === 'dashscope') {
   });
 }
 
+if (WITH_METASO) {
+  const ms = catalog.PROVIDERS.find((p) => p.id === 'metaso');
+  if (!ms) bail('目录里找不到秘塔（metaso）。');
+  const h3 = (audioItem) => ({
+    model: C_MODEL,
+    content: [
+      { type: 'text', text: promptA },
+      { type: 'image_url', image_url: { url: imageRef } },
+      audioItem
+    ],
+    duration: SECONDS,
+    resolution: '768P',
+    // 秘塔多要一个 ratio（官方 H3 没有），和产品里那条一样
+    ratio
+  });
+  routes.push({
+    key: 'C', title: '秘塔 H3 带着歌', via: 'metaso', model: C_MODEL, provider: ms,
+    url: providers.interpolate(ms.endpoints?.videoCreate || '{{baseUrl}}/video_generation', ms),
+    body: h3({ type: 'audio_url', audio_url: { url: songRef } }),
+    // 第一种写法被参数校验拒了才换这一种（校验失败不计费）
+    altBody: h3({ type: 'audio_url', audio_url: songRef })
+  });
+}
+
 const shorten = (body) => JSON.parse(JSON.stringify(body, (k, v) =>
   typeof v === 'string' && v.startsWith('data:') ? `${v.slice(0, 40)}…（base64，${v.length} 字符）` : v));
 for (const r of routes) {
@@ -281,7 +320,7 @@ say(`第 ${shot.index} 镜 · ${singer} · ${SECONDS} 秒 · 歌从第 ${FROM} �
 say(`输出目录：${outDir}`);
 
 if (!GO) {
-  say('\n这是预览，一分钱没花。确认没问题后加 --go，两条会同时发。');
+  say(`\n这是预览，一分钱没花。确认没问题后加 --go，${routes.length} 条会同时发。`);
   process.exit(0);
 }
 
@@ -317,7 +356,7 @@ for (const r of routes) {
   keys[r.via] = k;
 }
 
-const yes = await ask(`\n这会**同时**调用两次视频生成（${routes.map((r) => `${r.key}：${r.model}`).join('，')}），按厂商计费。继续？输入 y：`);
+const yes = await ask(`\n这会**同时**调用 ${routes.length} 次视频生成（${routes.map((r) => `${r.key}：${r.model}`).join('，')}），按厂商计费。继续？输入 y：`);
 if (yes.toLowerCase() !== 'y') { say('没发。'); process.exit(0); }
 
 // ─────────────────────────── 同时发、同时等 ───────────────────────────
@@ -326,6 +365,51 @@ const pick = (obj, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o
 const state = Object.fromEntries(routes.map((r) => [r.key, '提交中']));
 const showState = () => process.stdout.write(`\r  ${routes.map((r) => `${r.key}：${state[r.key]}`).join('   ')}          `);
 const save = (r, result) => fs.writeFileSync(path.join(outDir, `result-${r.key}.json`), JSON.stringify(result, null, 2));
+
+/**
+ * 每家怎么拿任务号、去哪查、怎么读状态。
+ *
+ * 百炼、方舟照目录里的 taskPoll；秘塔没有 taskPoll（产品里是靠探路径查的），
+ * 这里用同一份 videoQueryShapes，设置里手填过「查视频任务」的话以那个为准。
+ */
+function pollPlan(r) {
+  const cfg = r.provider.taskPoll;
+  if (cfg) {
+    const ok = cfg.successStates.map((x) => x.toLowerCase());
+    const bad = cfg.failureStates.map((x) => x.toLowerCase());
+    return {
+      idOf: (json) => pick(json, cfg.idPath),
+      urlsOf: (id) => [providers.interpolate(cfg.url, r.provider).replace('{taskId}', encodeURIComponent(id))],
+      readable: () => true,
+      stateOf: (json) => {
+        const st = String(pick(json, cfg.statusPath) ?? '').toLowerCase();
+        return { label: st, ok: ok.includes(st), bad: bad.includes(st) };
+      }
+    };
+  }
+  const base = providers.interpolate('{{baseUrl}}', r.provider);
+  const origin = (() => { try { return new URL(base).origin; } catch { return base; } })();
+  const fill = (tpl, id) => providers.interpolate(String(tpl).replace('{origin}', origin), r.provider).replace('{taskId}', encodeURIComponent(id));
+  const custom = settings.get('endpointOverrides')?.[`${r.via}.videoQuery`] || r.provider.endpoints?.videoQuery;
+  const OK = ['success', 'succeeded', 'finished', 'done', 'completed', 'ok'];
+  const BAD = ['fail', 'failed', 'error', 'canceled', 'cancelled'];
+  return {
+    idOf: (json) => json?.task_id || json?.data?.task_id || json?.id || null,
+    urlsOf: (id) => {
+      if (custom) {
+        const u = fill(custom, id);
+        return [custom.includes('{taskId}') ? u : `${u}${u.includes('?') ? '&' : '?'}task_id=${encodeURIComponent(id)}`];
+      }
+      return (r.provider.videoQueryShapes || []).map((tpl) => fill(tpl, id));
+    },
+    readable: (json) => Boolean(readTaskState(json) || firstMediaUrl(json, { extensions: ['.mp4', '.mov'] })),
+    stateOf: (json) => {
+      const st = String(readTaskState(json) || '').toLowerCase();
+      const hasUrl = Boolean(firstMediaUrl(json, { extensions: ['.mp4', '.mov'] }));
+      return { label: st || (hasUrl ? '有视频地址了' : ''), ok: OK.includes(st) || (!st && hasUrl), bad: BAD.includes(st) };
+    }
+  };
+}
 
 /**
  * 一条路从提交到落盘。**永远不抛** —— 失败也是结果，写进 result 里返回，
@@ -338,41 +422,77 @@ async function runRoute(r) {
   const auth = { Authorization: `Bearer ${keys[r.via]}` };
   const result = { route: r.key, title: r.title, provider: r.via, model: r.model, seconds: SECONDS };
   const t0 = Date.now();
-  let sub;
-  try {
-    sub = await providers.send({ provider: r.via, method: 'POST', url: r.url, label: `探路·唱歌 ${r.key}`, headers: { ...(r.headers || {}), ...auth }, body: r.body });
-  } catch (err) {
-    sub = { ok: false, status: 0, json: { error: err.message } };
-  }
+  const submit = async (body) => {
+    try {
+      const res = await providers.send({ provider: r.via, method: 'POST', url: r.url, label: `探路·唱歌 ${r.key}`, headers: { ...(r.headers || {}), ...auth }, body });
+      // 海螺系常常 HTTP 200、在 base_resp 里报错 —— 那也是被拒
+      const biz = res.json?.base_resp;
+      return biz && biz.status_code !== 0 ? { ...res, ok: false } : res;
+    } catch (err) {
+      return { ok: false, status: 0, json: { error: err.message } };
+    }
+  };
+  let sub = await submit(r.body);
   result.submit = { status: sub.status, reply: sub.json };
+  /**
+   * 换写法只在"参数校验不过"时做（400 / 422 / base_resp 报错）：那种拒绝不计费。
+   * 5xx、超时不换 —— 那种情况下请求可能已经被收下了，再发一次就是两笔钱。
+   */
+  const isValidation = sub.status === 400 || sub.status === 422 || (sub.status === 200 && !sub.ok);
+  if (!sub.ok && r.altBody && isValidation) {
+    state[r.key] = '第一种写法被拒，换一种'; showState();
+    result.firstShapeRejected = result.submit;
+    sub = await submit(r.altBody);
+    result.submit = { status: sub.status, reply: sub.json, shape: 'alt' };
+    if (sub.ok) fs.writeFileSync(path.join(outDir, `request-${r.key}.json`), JSON.stringify({ url: r.url, body: shorten(r.altBody), note: '第一种写法被拒，这是发通的那一种' }, null, 2));
+  }
   if (!sub.ok) { state[r.key] = `被拒 HTTP ${sub.status}`; result.rejected = true; save(r, result); return result; }
 
-  const cfg = r.provider.taskPoll;
-  const taskId = pick(sub.json, cfg.idPath);
+  const pl = pollPlan(r);
+  const taskId = pl.idOf(sub.json);
   result.taskId = taskId;
   save(r, result);   // 任务号先落盘：中途断了也能去控制台找回
-  const pollUrl = providers.interpolate(cfg.url, r.provider).replace('{taskId}', encodeURIComponent(taskId));
-  const ok = cfg.successStates.map((x) => x.toLowerCase());
-  const bad = cfg.failureStates.map((x) => x.toLowerCase());
+  if (!taskId) { state[r.key] = '提交了但没拿到任务号'; result.noTaskId = true; save(r, result); return result; }
+  /**
+   * 查任务的地址：百炼、方舟只有一个；秘塔没写清楚，按目录里登记的几种写法挨个试，
+   * 认得出任务状态（或者已经给出视频地址）的那个就是。
+   */
+  const candidates = pl.urlsOf(taskId);
+  let pollUrl = candidates.length === 1 ? candidates[0] : null;
+  const tried = [];
 
   for (let i = 1; i <= 180; i += 1) {
     await new Promise((res) => setTimeout(res, Number(settings.get('pollIntervalMs')) || 5000));
-    let res;
-    try {
-      res = await providers.send({ provider: r.via, method: 'GET', url: pollUrl, label: `探路·唱歌 ${r.key} 轮询 #${i}`, headers: auth });
-    } catch (err) {
-      state[r.key] = `查询出错，重试（${err.message.slice(0, 20)}）`; showState();
+    let res = null;
+    for (const u of pollUrl ? [pollUrl] : candidates) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const got = await providers.send({ provider: r.via, method: 'GET', url: u, label: `探路·唱歌 ${r.key} 轮询 #${i}`, headers: auth });
+        if (pollUrl || pl.readable(got.json)) { pollUrl = u; res = got; break; }
+        if (i === 1) tried.push(`${u.replace(taskId, '…')} → HTTP ${got.status} ${JSON.stringify(got.json || {}).slice(0, 100)}`);
+      } catch (err) {
+        if (i === 1) tried.push(`${u.replace(taskId, '…')} → ${err.message.slice(0, 80)}`);
+      }
+    }
+    if (!res) {
+      if (!pollUrl && i >= 3) {
+        state[r.key] = '查不到任务状态';
+        result.queryUnknown = { taskId, tried };
+        save(r, result);
+        return result;
+      }
+      state[r.key] = '查询出错，重试'; showState();
       continue;
     }
-    const st = String(pick(res.json, cfg.statusPath) ?? '').toLowerCase();
-    state[r.key] = st || `HTTP ${res.status}`;
+    const st = pl.stateOf(res.json);
+    state[r.key] = st.label || `HTTP ${res.status}`;
     showState();
-    if (bad.includes(st)) { result.failed = res.json; save(r, result); return result; }
-    if (!ok.includes(st)) continue;
+    if (st.bad) { result.failed = res.json; save(r, result); return result; }
+    if (!st.ok) continue;
 
     result.elapsedSec = Math.round((Date.now() - t0) / 1000);
     result.final = res.json;
-    const url = firstMediaUrl(res.json, { extensions: ['.mp4', '.mov', '.webm'] });
+    const url = firstMediaUrl(res.json, { extensions: ['.mp4', '.mov', '.webm'] }) || firstMediaUrl(res.json);
     if (!url) { state[r.key] = '完成但找不到视频地址'; save(r, result); return result; }
     const file = path.join(outDir, `${r.key}.mp4`);
     try {
@@ -404,7 +524,17 @@ const line = (x) => {
   if (x.rejected) return `**被厂商拒了**（HTTP ${x.submit.status}）—— 原话在 result-${x.route}.json`;
   if (x.failed) return `**任务失败** —— 原话在 result-${x.route}.json`;
   if (x.timedOut) return `等了 15 分钟没完，任务号 ${x.taskId}（去控制台找）`;
+  if (x.queryUnknown) return `**提交成功了，但查不到任务状态**，任务号 ${x.taskId} —— 片子多半已经在平台上出好了，去控制台下载；试过的地址在 result-${x.route}.json`;
+  if (x.noTaskId) return `提交了但回复里没有任务号 —— 原话在 result-${x.route}.json`;
   return x.downloadError ? `下载失败：${x.downloadError}` : '完成了但响应里没有视频地址（原话在 result 里）';
+};
+/** C 用的是哪种音频写法 —— 第一种被拒过的话要写进报告，下次产品里直接用发通的那种 */
+const result_c_shape = () => {
+  const c = results.find((x) => x.route === 'C');
+  if (!c) return '';
+  if (c.firstShapeRejected && !c.rejected) return '   （音频按第二种写法 audio_url: "<地址>" 才发通，第一种被拒的原话也在 result-C.json）';
+  if (c.firstShapeRejected && c.rejected) return '   （两种音频写法都被拒了 —— 原话在 result-C.json，多半是这家不收音频，或者字段名另有写法）';
+  return '';
 };
 const report = [
   `# 探路报告：唱歌的戏 · 第 ${shot.index} 镜 · ${singer}`,
@@ -419,17 +549,26 @@ const report = [
   '2. **A 的声音**：成片里的音轨还是不是你那段歌（和 song-cut.mp3 对着听）？模型有没有自己改掉、叠上别的声音？',
   '3. **B 唱没唱出来**：是有旋律地唱，还是把词念了一遍？',
   '4. **B 像不像**：它的旋律和嗓音一定不是你要模仿的那首 —— 这正是要确认的代价，听听差多远。',
-  '5. **人有没有漂**：两条里的脸、衣服和首帧对得上吗？唱歌时表情幅度大，比说话更容易漂。',
+  ...(WITH_METASO ? [
+    '5. **C（秘塔 H3）拿那段歌做了什么** —— 这一条是 C 存在的全部理由：',
+    '   · 嘴是跟着歌张合的（和 A 一样）→ 能做唱段',
+    '   · 嘴在动但和歌对不上、或者音轨就是你那段歌原样铺上去 → 它只把歌当背景，做不了唱段',
+    '   · 音轨里是另一个声音在唱 → 它把歌当音色/风格参考',
+    ...(result_c_shape() ? [result_c_shape()] : [])
+  ] : []),
+  `${WITH_METASO ? 6 : 5}. **人有没有漂**：每一条里的脸、衣服和首帧对得上吗？唱歌时表情幅度大，比说话更容易漂。`,
   '',
   '## 文件',
   '',
-  '- `A.mp4` / `B.mp4` 两条出来的片子',
-  '- `song-cut.mp3` 发给 A 的那段歌',
-  '- `request-A.json` / `request-B.json` 发出去的请求（不含密钥）',
-  '- `result-A.json` / `result-B.json` 厂商回的原话、任务号、耗时',
+  `- ${routes.map((r) => `\`${r.key}.mp4\``).join(' / ')} 出来的片子`,
+  `- \`song-cut.mp3\` 发给 A${WITH_METASO ? ' 和 C' : ''} 的那段歌`,
+  `- ${routes.map((r) => `\`request-${r.key}.json\``).join(' / ')} 发出去的请求（不含密钥）`,
+  `- ${routes.map((r) => `\`result-${r.key}.json\``).join(' / ')} 厂商回的原话、任务号、耗时`,
   '',
   '把整个文件夹打包发给我（里面没有密钥），我照着结果定下一步：',
-  'A 好用就做成产品里的「唱段」；B 好用就只在提示词上补"唱"的写法；都不行就换模型再试。'
+  'A 好用就做成产品里的「唱段」；B 好用就只在提示词上补"唱"的写法；'
+    + (WITH_METASO ? 'C 也对得上口型的话，唱段就能选走秘塔；' : '')
+    + '都不行就换模型再试。'
 ].join('\n');
 fs.writeFileSync(path.join(outDir, 'report.md'), report);
 
