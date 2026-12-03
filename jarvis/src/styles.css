@@ -1431,3 +1431,11 @@ body.workbench .topbar, body.workbench .composer {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
+
+/* 电脑版右侧“网页”分页：网页本身由主进程贴在 .browser-host 的位置上（2026-12-03） */
+.browser-pane:not([hidden]) { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.browser-bar { display: flex; gap: 6px; align-items: center; padding: 0 0 8px; }
+.browser-bar input { flex: 1; min-width: 0; height: 32px; border-radius: 8px; border: 1px solid var(--line, #2a3a4a); background: transparent; color: inherit; padding: 0 10px; }
+.browser-host { flex: 1; min-height: 240px; border-radius: 8px; background: #fff; }
+/* 看网页时右侧加宽（最多 900px，至少给对话留一半），切到别的分页恢复 */
+body:has(.browser-pane:not([hidden])):not(.side-closed) { --side-w: min(900px, max(420px, 50vw)); }

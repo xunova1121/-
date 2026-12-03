@@ -29,7 +29,9 @@ function fakeElectron() {
   };
   class View { constructor() { this.webContents = { ...webContents }; } setBounds() {} }
   class Win { constructor() { this.contentView = { addChildView: () => {} }; } getContentSize() { return [1000, 800]; } on() {} show() {} isMinimized() { return false; } restore() {} focus() {} setTitle() {} }
-  return { calls, deps: { BaseWindow: Win, WebContentsView: View, ipcMain: { on: () => {} }, shell: { openExternal: () => {} }, session: { fromPartition: () => ({}) }, here: path.resolve('desktop') } };
+  // 2026-12-03 起网页贴在主窗口右侧分页里（不再弹窗）：host 给出主窗口
+  const win = Object.assign(new Win(), { webContents: { send: () => {} } });
+  return { calls, deps: { host: () => win, BaseWindow: Win, WebContentsView: View, ipcMain: { on: () => {} }, shell: { openExternal: () => {} }, session: { fromPartition: () => ({}) }, here: path.resolve('desktop') } };
 }
 
 describe('电脑版内置浏览器操作网页', () => {
@@ -87,3 +89,33 @@ describe('网页操作留在电脑本机做', () => {
   });
 });
 
+
+// 2026-12-03 用户：PC 的内置浏览器是弹窗，不是显示在右侧的 → 网页贴在主窗口里，分页给位置才显示
+describe('内置浏览器显示在主窗口右侧', () => {
+  it('打开时加到主窗口、通知页面切到“网页”分页；attach 才显示，detach 藏起来；不再新建窗口', async () => {
+    const added = [];
+    const sent = [];
+    const vis = [];
+    class View {
+      constructor() {
+        this.webContents = { loadURL: () => {}, isLoading: () => false, getURL: () => 'https://example.com/', getTitle: () => '示例', on: () => {}, off: () => {}, setWindowOpenHandler: () => {}, navigationHistory: { canGoBack: () => false, canGoForward: () => false } };
+      }
+      setVisible(v) { vis.push(v); }
+      setBounds(b) { this.bounds = b; }
+    }
+    const win = { contentView: { addChildView: (v) => added.push(v) }, webContents: { send: (ch, info) => sent.push([ch, info.event]) }, on: () => {} };
+    const browser = createBrowser({ WebContentsView: View, shell: { openExternal: () => {} }, session: { fromPartition: () => ({}) }, here: '.', host: () => win });
+    expect(browser.open('https://example.com')).toBe(true);
+    expect(added).toHaveLength(1);
+    expect(sent).toContainEqual(['jarvis:browser', 'show']);
+    expect(vis).toEqual([false]);
+    browser.attach({ x: 600.4, y: 200, width: 640, height: 700 });
+    expect(added[0].bounds).toEqual({ x: 600, y: 200, width: 640, height: 700 });
+    expect(browser.shown).toBe(true);
+    browser.detach();
+    expect(browser.shown).toBe(false);
+    browser.open('https://example.com/b');
+    expect(added).toHaveLength(1); // 复用同一个网页层
+    expect(browser.open('file:///etc/passwd')).toBe(false);
+  });
+});

@@ -5,7 +5,7 @@
  *   - 通过 preload 给页面提供“操作电脑”的能力（文件、打开程序、运行命令、截屏、剪贴板、通知）
  *   - 托盘常驻、全局快捷键 Ctrl/⌘+Shift+J 随时呼出、开机自启
  */
-import { app, BrowserWindow, BaseWindow, WebContentsView, ipcMain, shell, clipboard, powerSaveBlocker, Notification, desktopCapturer, screen, Tray, Menu, nativeImage, globalShortcut, session, systemPreferences, powerMonitor } from 'electron';
+import { app, BrowserWindow, WebContentsView, ipcMain, shell, clipboard, powerSaveBlocker, Notification, desktopCapturer, screen, Tray, Menu, nativeImage, globalShortcut, session, systemPreferences, powerMonitor } from 'electron';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -96,8 +96,12 @@ const ops = createOps({
   }
 });
 // 未央操作内置浏览器里的网页（见 browser.mjs control）
+// 右侧“网页”分页：页面告诉显示区域在哪（browserAttach）、切走时藏起来（browserDetach）、工具栏按钮（browserNav）
+ops.browserAttach = async (bounds = {}) => (browser ? browser.attach(bounds) : { attached: false });
+ops.browserDetach = async () => (browser ? browser.detach() : { attached: false });
+ops.browserNav = async ({ action, value } = {}) => (browser ? browser.nav(action, value) : { ok: false });
 ops.browserControl = async ({ action, ...args } = {}) => {
-  browser ??= createBrowser({ BaseWindow, WebContentsView, ipcMain, shell, session, here, icon: ICON });
+  browser ??= createBrowser({ WebContentsView, shell, session, here, host: () => win });
   return browser.control(action, args);
 };
 
@@ -256,7 +260,7 @@ function createWindow() {
   win.once('ready-to-show', () => { if (!process.argv.includes('--hidden')) win.show(); });
 
   // 页面里的外部链接在内置浏览器里看（右上角可转到系统浏览器）；同源 / blob（工作区预览）在新窗口打开
-  browser ??= createBrowser({ BaseWindow, WebContentsView, ipcMain, shell, session, here, icon: ICON });
+  browser ??= createBrowser({ WebContentsView, shell, session, here, host: () => win });
   const openLink = (url) => {
     if (browser.open(url)) return;
     if (/^(mailto|tel):/i.test(url)) shell.openExternal(url);

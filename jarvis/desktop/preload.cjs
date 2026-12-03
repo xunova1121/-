@@ -13,6 +13,10 @@ contextBridge.exposeInMainWorld('jarvisDesktop', {
     if (!r?.ok) throw new Error(r?.error || '操作失败');
     return r.value;
   },
+  /** 右侧“网页”分页：主进程通知打开（show）和网页状态（state：网址、标题、能否后退前进） */
+  onBrowser(fn) {
+    ipcRenderer.on('jarvis:browser', (_e, info) => fn(info));
+  },
   /** 全局快捷键呼出时通知页面（聚焦输入框） */
   onSummon(fn) {
     ipcRenderer.on('jarvis:summon', () => fn());
