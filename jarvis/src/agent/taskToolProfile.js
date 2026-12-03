@@ -1,3 +1,4 @@
+import { WEB_ACTION_REQUEST } from './browserIntent.js';
 import { CODE_TASK_CORE } from './codeDevelopment.js';
 import { DOCUMENT_TASK_CORE } from './documentToolProfile.js';
 import { CORE } from './toolLoader.js';
@@ -27,8 +28,6 @@ export const DAILY_TOOLS = ['get_weather', 'get_market_quote', 'get_stock_kline'
 // 公文：写请示、批复、纪要等要用公文体检
 const GONGWEN_REQUEST = /请示|批复|公文|会议纪要|纪要|通报|公函|发文|红头文件/;
 // 写个小程序当场跑：Python / JS 运行工具
-// 在网站上帮用户操作：电脑版内置浏览器（2026-12-02）
-const WEB_ACTION_REQUEST = /(?:网站|网页|页面|官网|浏览器|链接)[^。！？\n]{0,12}(?:填|点|登|查|搜|下单|提交|操作|翻页|抄)|帮我(?:在|上|去)[^。！？\n]{0,10}(?:网|官网|京东|淘宝|拼多多|12306|携程|美团|政务|系统)[^。！？\n]{0,10}(?:填|点|查|搜|下单|提交|操作|抄|找)|https?:\/\/\S+[^。！？\n]{0,10}(?:填|点|操作|提交|查)/;
 const RUN_CODE_REQUEST = /python|javascript|脚本|跑一下|运行(?:一下)?(?:代码|程序)|写(?:个|一段)(?:程序|代码)/i;
 // 带了图片：看图、认字、改图的工具 + 文件和搜索入口；其余按问题文字再加（做海报、写文档……）
 // 原来带图一律给全部常驻工具（约 62 个、近 3 万 token，是普通提问的 7 倍），2026-11-28 改为按需

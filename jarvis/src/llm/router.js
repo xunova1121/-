@@ -1,3 +1,4 @@
+import { WEB_ACTION_REQUEST } from '../agent/browserIntent.js';
 import { deepseekFlash } from './deepseekWeb.js';
 import { lookupComplaint } from '../agent/newsIntent.js';
 import { isResponseRevision } from '../core/responseRevision.js';
@@ -98,6 +99,8 @@ export function needsComputer(text, { history = [] } = {}) {
 /** GUI任务优先走看图模型，文件和命令操作无需无故切模型；只在PC本机路由使用。 */
 export function computerTaskKind(text, { history = [], serverRepositories = false, codeTaskKnown = false } = {}) {
   if (serverRepositories && serverRepositoryIntent(text, { history, codeTaskKnown })) return null;
+  // 在网站上操作：电脑版内置浏览器（服务器模式下也留在本机做；不用看屏幕，不切看图模型）
+  if (WEB_ACTION_REQUEST.test(String(text))) return 'browser';
   if (!needsComputer(text,{history})) return null;
   return GUI_ACTION.test(String(text)) || /^(继续|接着|下一步|然后|点)/.test(String(text)) && lastComputerTools(history).some(t=>/^computer_(look|click|type|key|scroll|drag)$/.test(t)) ? 'gui' : 'files';
 }

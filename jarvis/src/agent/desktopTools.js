@@ -55,7 +55,7 @@ export function createBrowserTools(desktop) {
   return [
     {
       name: 'browser_open',
-      description: '在电脑版内置浏览器里打开网页，并返回页面上可操作元素的编号列表（按钮、链接、输入框）。用于帮用户在网站上查东西、填表、翻页抄数据；只打开 http/https。',
+      description: '在电脑版内置浏览器里打开网页，并返回页面上可操作元素的编号列表（按钮、链接、输入框）。用户要在网站上查东西、填表、下单、翻页抄数据时用它（不要用 computer_open 开系统浏览器，那样操作不了）；只打开 http/https，不知道网址时先打开搜索页或网站首页。',
       input_schema: S({ url: str('网址（http/https）') }, ['url']),
       run: async ({ url }) => page(await control('open', { url }))
     },
@@ -237,7 +237,7 @@ export function createDesktopTools(desktop, ctx = {}) {
     },
     {
       name: 'computer_open',
-      description: '用系统默认程序打开文件、文件夹或网址；也可以打开程序（填程序名，如“记事本”“计算器”“微信”“Visual Studio Code”）。',
+      description: '用系统默认程序打开文件、文件夹或网址；也可以打开程序（填程序名，如“记事本”“计算器”“微信”“Visual Studio Code”）。要在网站上替用户查、填、点、翻页时不要用它开系统浏览器（未央操作不了），用 browser_open。',
       input_schema: S({ target: str('文件路径、文件夹路径、网址或程序名') }, ['target']),
       approval: ({ target }) => ({ key: 'open', title: `打开：${target}` }),
       run: async ({ target }) => { const r = await call('open', { target }); return r.message; }

@@ -69,3 +69,21 @@ describe('电脑版内置浏览器操作网页', () => {
     expect(execFileSync(process.execPath, ['scripts/build-page-control.mjs', '--check'], { encoding: 'utf8' })).toMatch(/一致/);
   });
 });
+
+// 2026-12-03 用户：没看到浏览器打开——服务器模式下“在 12306 上查车次”被交给服务器（没有内置浏览器）
+describe('网页操作留在电脑本机做', () => {
+  it('网站上查、填、点、用浏览器打开：判成浏览器任务（服务器模式也留在本机，不切看图模型）；其他请求不受影响', async () => {
+    const { computerTaskKind } = await import('../src/llm/router.js');
+    for (const text of ['帮我在12306网站上查一下明天南京到上海的车次', '用浏览器打开百度搜索未央', '去携程查一下周末杭州的酒店', '帮我在网页上填一下表', '打开京东搜一下iPhone价格']) expect([text, computerTaskKind(text, {})]).toEqual([text, 'browser']);
+    for (const text of ['今天天气怎么样', '明天欧冠几点开始', '帮我写个方案']) expect(computerTaskKind(text, {})).toBeNull();
+    expect(computerTaskKind('把桌面上的报告打开', {})).toBe('files');
+  });
+
+  it('浏览器任务时模型拿得到内置浏览器工具；打开程序工具说明里写明网页操作用 browser_open', async () => {
+    const { taskToolCore } = await import('../src/agent/taskToolProfile.js');
+    expect(taskToolCore(null, '帮我在12306网站上查车次', { computerTask: 'browser' }).has('browser_open')).toBe(true);
+    const tools = (await import('../src/agent/desktopTools.js')).createDesktopTools({ invoke: async () => ({}), platform: 'win32' });
+    expect(tools.find((t) => t.name === 'computer_open').description).toMatch(/browser_open/);
+  });
+});
+
