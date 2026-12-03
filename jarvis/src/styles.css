@@ -1453,9 +1453,12 @@ body:has(.browser-pane:not([hidden])):not(.side-closed) { --side-w: min(900px, m
 .run-where-icon { font-size: 18px; width: 22px; text-align: center; }
 .run-where-check { visibility: hidden; color: #2453a8; }
 .run-where-option[aria-checked='true'] .run-where-check { visibility: visible; }
-/* 开关和模型名并排放在输入框下方一行（三端共用的输入栏是网格，见 ui/conversationComposer.css） */
-:root body .conversation-composer .composer-row:has(> #run-where:not([hidden])) { grid-template-columns: 40px auto minmax(0, 1fr) 40px 42px; }
-:root body .conversation-composer .composer-row:has(> #run-where:not([hidden])) > #run-where { grid-column: 2; grid-row: 2; justify-self: start; }
-:root body .conversation-composer .composer-row:has(> #run-where:not([hidden])) > #model-chip { grid-column: 3; }
-:root body .conversation-composer .composer-row:has(> #run-where:not([hidden])) > :is(#btn-mic, #btn-stop) { grid-column: 4; }
-:root body .conversation-composer .composer-row:has(> #run-where:not([hidden])) > :is(#btn-call, #btn-send) { grid-column: 5; }
+/* 开关和模型名并排放在输入框下方一行（三端共用的输入栏是网格，见 ui/conversationComposer.css）。
+   手机输入框收起时只有一行、模型名也藏着（ui/focusedComposer.css），开关一起藏，点输入框展开后和模型名并排出现 */
+:root body.compact .conversation-composer:not(.composer-editing) .composer-row > #run-where { display: none !important; }
+:root :is(body:not(.compact) .conversation-composer, body.compact .conversation-composer.composer-editing) .composer-row:has(> #run-where:not([hidden])) { grid-template-columns: 40px auto minmax(0, 1fr) 40px 42px; }
+:root body.compact .conversation-composer.composer-editing .composer-row:has(> #run-where:not([hidden])) { grid-template-columns: 32px auto minmax(0, 1fr) 36px 36px; }
+:root :is(body:not(.compact) .conversation-composer, body.compact .conversation-composer.composer-editing) .composer-row:has(> #run-where:not([hidden])) > #run-where { grid-column: 2; grid-row: 2; justify-self: start; }
+:root :is(body:not(.compact) .conversation-composer, body.compact .conversation-composer.composer-editing) .composer-row:has(> #run-where:not([hidden])) > #model-chip { grid-column: 3; }
+:root :is(body:not(.compact) .conversation-composer, body.compact .conversation-composer.composer-editing) .composer-row:has(> #run-where:not([hidden])) > :is(#btn-mic, #btn-stop) { grid-column: 4; }
+:root :is(body:not(.compact) .conversation-composer, body.compact .conversation-composer.composer-editing) .composer-row:has(> #run-where:not([hidden])) > :is(#btn-call, #btn-send) { grid-column: 5; }
