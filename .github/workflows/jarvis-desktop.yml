@@ -415,6 +415,7 @@ jobs:
         run: |
           npm run build:mobile
           node e2e/conversation-queue.mjs
+          node e2e/mobile-run-local.mjs
           node e2e/conversation-guide.mjs "$RUNNER_TEMP/jarvis-e2e/conversation-guide"
           node e2e/portrait-retouch.mjs "$RUNNER_TEMP/jarvis-e2e/portrait-retouch"
           node e2e/multi-user.mjs "$RUNNER_TEMP/jarvis-e2e/multi-user"

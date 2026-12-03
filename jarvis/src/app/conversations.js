@@ -93,6 +93,7 @@ export function createConversations(app) {
   }
   function replayTranscript(end = app.history.length, { fromTop = false } = {}) {
     app.studioActivity?.changed();
+    app.refreshRunWhere?.(); // 每段对话各自记着在本机还是服务器做
     app.drawer?.markRead(app.session);
     showChatTitle();
     const root = $('#transcript'),

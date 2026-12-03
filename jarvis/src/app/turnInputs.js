@@ -1,4 +1,5 @@
 /** 一轮输入整理及模型线路选择；图片缓存仍只保留最近两条消息，不落盘。 */
+import { runsHere } from '../core/runPlace.js';
 import { followsImage } from '../core/imageFollowup.js';
 import { createAdapter } from '../llm/config.js';
 import { routeFor, TASKS, effortFor, computerTaskKind } from '../llm/router.js';
@@ -72,7 +73,9 @@ export function createTurnInputs(app) {
           ? 'reason'
           : taskIntent.modelTask;
     const route = routeFor(app.llmConfig, task);
-    const remotePC = Boolean(app.server && computerKind);
+    // 输入框里选了“本机”（runWhere.js）：整段对话在本机做，模型用服务器上设的
+    const here = runsHere({ server: Boolean(app.server), canLocal: true, chosenLocal: Boolean(app.runLocal?.()), computerKind, desktop: Boolean(DESKTOP) });
+    const remotePC = Boolean(app.server && (computerKind || here));
     const local = createAdapter(route.cfg, { gateway: app.gateway });
     const model = remotePC ? '服务器模型' : local.model;
     st.usedModel = model;
@@ -90,9 +93,8 @@ export function createTurnInputs(app) {
     const effort = effortFor(task, text, app.llmConfig);
     if (route.routed && !remotePC) app.hud.think(`◇ 模型分工：${TASKS[task].name} → ${route.model}`);
     // 服务器模式下电脑版：要动这台电脑的事（桌面、文件夹、打开软件……）留在本机做，其余交给服务器
-    const here = Boolean(app.server && DESKTOP && computerKind);
     turn.remote = Boolean(app.server && !here);
-    if (here) app.hud.think('◇ 服务器模型推理，电脑工具在本机执行');
+    if (here) app.hud.think(computerKind ? '◇ 服务器模型推理，电脑工具在本机执行' : '◇ 在本机运行，模型用服务器上设的');
     return { computerKind, task, taskIntent, route, remotePC, model, adapter, problem, effort, here };
   }
 

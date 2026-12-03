@@ -1439,3 +1439,23 @@ body.workbench .topbar, body.workbench .composer {
 .browser-host { flex: 1; min-height: 240px; border-radius: 8px; background: #fff; }
 /* 看网页时右侧加宽（最多 900px，至少给对话留一半），切到别的分页恢复 */
 body:has(.browser-pane:not([hidden])):not(.side-closed) { --side-w: min(900px, max(420px, 50vw)); }
+
+/* 输入框里选“在哪做”：服务器（默认）/ 本机（2026-12-03，src/app/runWhere.js） */
+.composer .run-where-chip { width: auto !important; min-width: 0 !important; display: inline-flex; align-items: center; gap: 4px; border-radius: 15px !important; }
+.run-where-chip { flex-shrink: 0; height: 30px; padding: 0 10px; border-radius: 15px; border: 1px solid var(--line, #e3e0ea); background: transparent; color: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.run-where-chip.local { background: #eef4ff; border-color: #b9cdf5; color: #2453a8; }
+.run-where-menu { position: absolute; left: 12px; bottom: calc(100% + 6px); z-index: 60; width: min(300px, calc(100vw - 32px)); padding: 6px; border-radius: 14px; border: 1px solid #e6e3ec; background: #fff; color: #26232c; box-shadow: 0 12px 40px #2b163b1f; }
+.run-where-option { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px; border: 0; border-radius: 10px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.run-where-option:hover, .run-where-option:focus-visible { background: #f3f1f7; }
+.run-where-option b { display: block; font-size: 14px; font-weight: 600; }
+.run-where-option small { display: block; margin-top: 2px; font-size: 12px; color: #8b8794; }
+.run-where-option > span:nth-child(2) { flex: 1; min-width: 0; }
+.run-where-icon { font-size: 18px; width: 22px; text-align: center; }
+.run-where-check { visibility: hidden; color: #2453a8; }
+.run-where-option[aria-checked='true'] .run-where-check { visibility: visible; }
+/* 开关和模型名并排放在输入框下方一行（三端共用的输入栏是网格，见 ui/conversationComposer.css） */
+:root body .conversation-composer .composer-row:has(> #run-where:not([hidden])) { grid-template-columns: 40px auto minmax(0, 1fr) 40px 42px; }
+:root body .conversation-composer .composer-row:has(> #run-where:not([hidden])) > #run-where { grid-column: 2; grid-row: 2; justify-self: start; }
+:root body .conversation-composer .composer-row:has(> #run-where:not([hidden])) > #model-chip { grid-column: 3; }
+:root body .conversation-composer .composer-row:has(> #run-where:not([hidden])) > :is(#btn-mic, #btn-stop) { grid-column: 4; }
+:root body .conversation-composer .composer-row:has(> #run-where:not([hidden])) > :is(#btn-call, #btn-send) { grid-column: 5; }

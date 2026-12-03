@@ -98,6 +98,7 @@ export function createModels(app) {
     if (isAuto(app.llmConfig)) $('#mode-text').textContent = `${name} · 自动选模型`;
     $('#mode-pill').title = `当前模型：${name}${app.gateway ? '（经本机网关）' : ''}。点击切换`;
     $('#hud-model').textContent = name.length > 22 ? `${name.slice(0, 21)}…` : name;
+    app.refreshRunWhere?.();
   }
 
   const metrics = () => (app.gateway ? fetch(`${app.gateway.origin}/api/local/metrics`).then((r) => r.json()) : browserMetrics());

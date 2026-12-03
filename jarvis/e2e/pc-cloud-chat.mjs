@@ -85,6 +85,19 @@ try {
   await page.locator('.rail .wb-new').click();
   const bridge = await sendAndCheck('pc-bridge', '查看我电脑桌面的文件', 'PC模型桥合成回复已收到');
   check('电脑任务使用模型桥，不错误提交云端执行任务', bridge.some(r => r.method === 'POST' && r.path === '/api/server/pc-model') && !bridge.some(r => r.method === 'POST' && r.path === '/api/tasks'));
+  // 2026-12-03 用户：在对话框里点一下就是本地，默认是服务器 —— 选“本机”后普通聊天也在本机做、用服务器模型，不提交云端任务
+  await page.locator('.rail .wb-new').click();
+  check('连着服务器时输入框显示“服务器”开关且默认服务器', (await page.locator('#run-where').isVisible()) && (await page.locator('#run-where').innerText()).includes('服务器'));
+  await page.locator('#run-where').click();
+  await page.locator('.run-where-option[data-local="true"]').click();
+  check('点“本机”后开关显示本机', (await page.locator('#run-where').innerText()).includes('本机') && await page.locator('#run-where-menu').isHidden());
+  const localChat = await sendAndCheck('run-local', '你好', 'PC模型桥合成回复已收到');
+  check('选本机后普通聊天走模型桥（服务器模型），不提交云端任务', localChat.some(r => r.method === 'POST' && r.path === '/api/server/pc-model') && !localChat.some(r => r.method === 'POST' && r.path === '/api/tasks'));
+  const localId = await page.evaluate(() => window.__jarvis.sessionId);
+  await page.waitForFunction(async (id) => ((await window.__jarvis.sessionGet(id))?.messages?.length ?? 0) >= 2, localId, { timeout: 10000 }).catch(() => {});
+  check('本机做的这一轮也记回服务器上的对话', (await client.listSessions()).some(s => s.id === localId && s.count >= 2));
+  await page.locator('.rail .wb-new').click();
+  check('新对话回到默认“服务器”', (await page.locator('#run-where').innerText()).includes('服务器'));
   check('实际浏览器对任务和模型桥发送OPTIONS预检', ['/api/tasks', '/api/server/pc-model'].every(p => requests.some(r => r.method === 'OPTIONS' && r.path === p)));
   // 流读到最终结果后客户端主动cancel reader，Chromium记ERR_ABORTED；前面已核验回复完整。
   const broken = failed.filter(r => !(r.error === 'net::ERR_ABORTED' && (r.path.endsWith('/events') || r.path === '/api/server/pc-model' || (r.method === 'POST' && r.path === '/api/tasks'))));
