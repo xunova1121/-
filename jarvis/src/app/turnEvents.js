@@ -14,6 +14,7 @@ export function createTurnEvents(app) {
   function turnEvents(turn, st, { bubble, speech, cards, doneSteps, model }) {
     return (e) => {
       if (!turn.streamDone && !turn.ctrl?.signal.aborted && (turn.background || app.active === turn)) {
+        if (e.type === 'task_review') turn.numericMemory = e.review?.numericMemory;
         app.studioActivity?.record(turn, e);
         if (e.type === 'tool_end') app.panels?.onWorkspaceToolEnd?.(e);
       }

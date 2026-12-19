@@ -7,6 +7,7 @@ import { newsCandidates } from './newsDelivery.js';
 import { pageReadSources } from './pageReadReceipt.js';
 import { mediaReceipt, mediaDelivery, imageDeliveryAnswerIssues, blockedAfterDenial } from './actionDelivery.js';
 import { createVisualEvidence, readVisualReceipt } from './visualEvidence.js';
+import { createNumericAudit } from './numericAudit.js';
 import { taskContract } from './taskContract.js';
 import { isReadOnlyTool } from '../../shared/taskCheckpoint.js';
 import { creativeWithoutLookup } from '../core/imageFollowup.js';
@@ -25,8 +26,14 @@ export const VERIFY_TOOLS = /^(?:read_file|computer_read_file|check_document)$/;
 /** 每轮仅存最多64条回执摘要，不保存正文、代码或网页。不同任务不共享。 */
 const DOC_TOOLS = /^(?:build_architecture|create_diagram|export_diagram|create_document|write_long_document|write_professional_document|edit_office_document|edit_spreadsheet)$/;
 
-export function createExecutionReview(goal = '', { visual = false } = {}) {
+export function createExecutionReview(goal = '', { visual = false, history = [], images = 0 } = {}) {
   let request = String(goal).slice(0, 4000);
+  let audit = createNumericAudit(request, { history, images });
+  const currentContract = () => {
+    const contract = taskContract(request);
+    if (audit.plan.inherit && !contract.coding && !contract.formats.length) contract.calculation = true;
+    return contract;
+  };
   const receipts = [];
   const sourceEvidence = createSourceEvidence();
   const visualEvidence = createVisualEvidence(visual || /截图|识图|OCR|看图|图片识字/.test(goal), { requireRecheck: IMAGE_RECHECK.test(goal) });
@@ -77,8 +84,11 @@ export function createExecutionReview(goal = '', { visual = false } = {}) {
       projectScopes.clear();
       artifacts.clear();
     }
+    audit = createNumericAudit(request, { history, images });
+    numberDecisions = [];
   };
   const record = ({ name: toolName, args = {}, ok, validation, output = '', code = '' }) => {
+    audit.record(toolName, ok, args, output);
     sourceEvidence.record(toolName, ok, output);
     // 方案先出草稿等用户确认（write_professional_document stage=draft）：这一轮不算“要的 Word 没交付”，不逼模型马上补出 Word（2026-11-30）
     if (ok && toolName === 'write_professional_document') draftPending = /^草稿已写好/.test(String(output));
@@ -276,7 +286,10 @@ export function createExecutionReview(goal = '', { visual = false } = {}) {
       calculation: lastNumeric && !lastNumeric.ok ? 'failed' : receipts.some((receipt) => receipt.version === version && receipt.ok && /^(?:verify_numbers|time_calc|run_javascript|run_python)$/.test(receipt.tool))
         ? 'tool_checked'
         : 'not_checked',
-      contract: taskContract(request),
+      contract: currentContract(),
+      ...(audit.grade() && { evidenceGrade: audit.grade() }),
+      ...(audit.issue() && { auditIssue: audit.issue() }),
+      ...(!answerIssues.length && !calculationIssue && !visualIssue && !sourceIssue && audit.memory() && { numericMemory: audit.memory() }),
       // 同一轮里后来又生成了同格式、检查无错的新文件：旧文件的检查错误不再算“未解决”（第二轮 30 题：改排版失败的中间版挂着错误，最终版没问题，结尾却写“部分完成”）
       artifacts: [...artifacts.values()].filter((item) => !(item.errors > 0 && [...artifacts.values()].some((later) => later.at > item.at && later.format === item.format && !later.errors && later.readback === 'passed'))),
       failures: [...latest.values()].filter(unresolved).map((receipt) => receipt.tool),
@@ -347,6 +360,8 @@ export function createExecutionReview(goal = '', { visual = false } = {}) {
     visualIssue = visualEvidence.issue(text);
     sourceIssue = sourceAnswerIssue(request, text, [...candidateSources]) || newsOriginalIssue();
     const result = report();
+    const auditIssue = audit.check(text, result.contract, result.calculation);
+    if (auditIssue) answerIssues.push(auditIssue);
     calculationIssue = result.calculation === 'failed' ? '关键verify_numbers校验失败，修正输入重算；不能核验时必须明确校验失败、请人工复核' : result.contract.calculation && result.calculation === 'not_checked' ? '关键计算尚无工具校验，请先调用verify_numbers核对，不能用心算冒充工具结果' : '';
     return [...answerIssues, ...styleProblems, ...(visualIssue ? [visualIssue] : []), ...(sourceIssue ? [sourceIssue] : []), ...(calculationIssue ? [calculationIssue] : [])];
   };
@@ -357,7 +372,7 @@ export function createExecutionReview(goal = '', { visual = false } = {}) {
   const guardsAnswer = () => {
     const rules = answerConstraints(request);
     const delivered = mediaDelivery(request, receipts.filter(receipt => receipt.version === version));
-    if (tableReplicaRequest(request)) return true;
+    if (audit.guard() || tableReplicaRequest(request)) return true;
     if (delivered?.kind === 'image' && (delivered.actual || delivered.sizeMatch === false || delivered.formatMatch === false)) return true;
     return numberDecisions.length > 0 || numericLookup() || weatherAsked() || ['poster', 'visual_demo'].includes(taskContract(request).media?.kind) || lastDocument()?.format === 'pptx' || visualEvidence.active() || (styleRequests(request).length > 0 && Boolean(lastDocument())) || rules.noTime || rules.literals.length > 0 || rules.todayNews || rules.care || rules.priceComparison || Boolean(concreteSourceRequirement(request)) || taskContract(request).calculation || report().calculation === 'failed';
   };
@@ -366,5 +381,5 @@ export function createExecutionReview(goal = '', { visual = false } = {}) {
   const repositoryText = text => repositoryChanged ? correctRepositoryLinks(text, [...new Set([...files.values()].map(file => file.workspaceId).filter(Boolean))]) : text;
   const repositoryStream = () => repositoryChanged ? repositoryTextStream(repositoryText) : { push: fragment => fragment };
   const completeDelivery = (steps, answer) => completedDeliverySteps({ report: report(), guidance: guidance(), receipts, steps, answer });
-  return { completeDelivery, repositoryStream, repositoryText, styleCorrection, newsCandidates: () => [...newsLinks.values()], toolBlock, noteVisual: visualEvidence.note, record, revise, report, guidance, tool, artifact, contractNote, required, verified, rereadBlocked, checkAnswer, guardsAnswer };
+  return { numeric: () => audit, completeDelivery, repositoryStream, repositoryText, styleCorrection, newsCandidates: () => [...newsLinks.values()], toolBlock, noteVisual: visualEvidence.note, record, revise, report, guidance, tool, artifact, contractNote, required, verified, rereadBlocked, checkAnswer, guardsAnswer };
 }

@@ -1,4 +1,5 @@
 /** 数字校验不等于核实行情；市场价格、涨跌停范围须由可靠来源提供。 */
+import { matchRows, settle } from './checkedAmounts.js';
 import { commonCalculation, decimal } from './commonCalculations.js';
 import { parseMoment, timeCalc } from './timeCalc.js';
 import { momentInfo } from './timeMoment.js';
@@ -12,6 +13,15 @@ const dateValue = (value, now) => parseMoment(value, now);
 
 export function verifyNumbers(action, data = {}, now = Date.now()) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw invalid('输入需为对象');
+  if (action === 'award') {
+    if (data.game !== '快乐8选六' || !Array.isArray(data.counts) || !data.counts.length || data.counts.length > 7) throw invalid('请提供快乐8选六的命中档位和对应奖金表');
+    return { levels: data.counts.map(count => {
+      if (!Number.isInteger(count) || count < 0 || count > 6 || !Number.isSafeInteger(data.awards?.[count]) || data.awards[count] < 0) throw invalid('档位或奖金缺失，请核对原表');
+      return { count, amount: data.awards[count] };
+    }) };
+  }
+  if (action === 'settle') return settle(data.rows);
+  if (action === 'match_rows') return matchRows(data);
   const common = commonCalculation(action, data);
   if (common) return common;
   const note = '仅校验给定输入的运算和适用规则，不代表行情实时、输入属实或保证成交。';
@@ -96,11 +106,11 @@ export function createVerificationTool(ctx = {}) {
     input_schema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['weighing', 'pnl', 'gestational_age', 'a_share_order', 'date_difference', 'date_add', 'percentage', 'money_total', 'unit_convert', 'change_rate', 'average', 'loan'] },
+        action: { type: 'string', enum: ['award', 'match_rows', 'settle', 'weighing', 'pnl', 'gestational_age', 'a_share_order', 'date_difference', 'date_add', 'percentage', 'money_total', 'unit_convert', 'change_rate', 'average', 'loan'] },
         data: {
           type: 'object',
           description:
-            'weighing:gross毛重,tare筐重,count箱数可选(默认1),unitPrice单价可选；date_difference:startDate,endDate；date_add:date,days/hours/minutes（例date:"现在",hours:23）；percentage:part,total；money_total:amounts；pnl:cost,price,shares可选,fees可选；gestational_age:weeks,days,baseDate,targetDate；a_share_order:totalShares,todayBuyShares,sellShares,orderPrice,lowerLimit,upperLimit；unit_convert:value,from,to（例100,斤,公斤）；change_rate:oldValue,newValue；average:values数字数组；loan:principal本金,annualRate年利率百分数（3.1表示3.1%）,months或years,method等额本息equal_payment/等额本金equal_principal。日期接受2026/11/3、11月3日、明天。',
+            'award:game填快乐8选六,counts待查命中档位数组,awards来自原表的档位到奖金元映射；settle:同币种逐笔rows:[{cost:支出,income:收入}]；match_rows:逐行比对draw主区数字数组,rows:[{values:数字数组,bonus:可选蓝球}],bonus开奖蓝球可选,game为快乐8选六或双色球时必填issue期号,cost整票元,awards按已核规则给每个实际命中档的单注元数(含0)，用字符串键，有蓝球时键为红中数+蓝中数如"2+0"，未知省略；weighing:gross毛重,tare筐重,count箱数可选(默认1),unitPrice单价可选；date_difference:startDate,endDate；date_add:date,days/hours/minutes（例date:"现在",hours:23）；percentage:part,total；money_total:amounts；pnl:cost,price,shares可选,fees可选；gestational_age:weeks,days,baseDate,targetDate；a_share_order:totalShares,todayBuyShares,sellShares,orderPrice,lowerLimit,upperLimit；unit_convert:value,from,to（例100,斤,公斤）；change_rate:oldValue,newValue；average:values数字数组；loan:principal本金,annualRate年利率百分数（3.1表示3.1%）,months或years,method等额本息equal_payment/等额本金equal_principal。日期接受2026/11/3、11月3日、明天。',
           additionalProperties: true
         }
       },

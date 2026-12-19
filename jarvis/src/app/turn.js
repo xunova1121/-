@@ -597,6 +597,7 @@ export function createTurn(app) {
         result.text || '（完成）',
         {
           ts: turn.completedAt,
+          ...(turn.numericMemory && { numericMemory: turn.numericMemory }),
           ...(turn.sports && { sports: turn.sports }),
           ...(turn.markets?.length && { markets: turn.markets }),
           ...(usedTools.length && { tools: [...new Set(usedTools)] }),

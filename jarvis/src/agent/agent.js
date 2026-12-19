@@ -325,7 +325,10 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
     emit({ type: 'text', delta: workAnswer.text });
     return { text: workAnswer.text, toolCalls: 1 };
   }
-  let complaint = !images.length && lookupComplaint(userText);
+  const review = createExecutionReview(requirementText, { history, images: images.length, visual: images.length > 0 || history.some(message => message.images?.length) });
+  const needsAudit = () => review.numeric().plan.active;
+  if (needsAudit() || review.report().contract.calculation) light = false;
+  let complaint = !needsAudit() && !images.length && lookupComplaint(userText);
   let sportsNewsOnly = !images.length && !codeWork?.enabled && sportsNewsIntent(requirementText, { history });
   if (sportsNewsOnly) light = false;
   if (complaint) light = true;
@@ -335,18 +338,17 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
   const pipelineContext = strictArchitecture(requirementText) || history.slice(-8).some((m) => /architecturePath|jobPath|文档检查\/架构(?:底稿|任务)/.test(String(m.content || '')));
   if (!pipelineContext) tools = tools.filter((tool) => !STRICT_PIPELINE.has(tool.name));
   const availableTools = tools;
-  let questionProfile = light ? null : questionToolProfile(requirementText, { images, history });
+  let questionProfile = light || review.numeric().plan.inherit || review.numeric().plan.kind ? null : questionToolProfile(requirementText, { images, history });
   tools = toolsForQuestion(tools, questionProfile);
   if (sportsNewsOnly) tools = tools.filter(tool => tool.name !== 'get_sports_scores' && (tool.name !== 'get_today_news' || supportsSportsNews(tool)));
   const capabilities = capabilityBlock(availableTools);
   // 环境完全没有产物/计算核验能力时，直接说明未验收，不空转两轮模型。
   const canReview = availableTools.some(tool => /^(?:create_document|write_long_document|edit_office_document|read_file|write_file|run_javascript|run_python|computer_run|computer_read_file|verify_numbers|time_calc|create_diagram|export_diagram|generate_image|make_poster|create_visual_demo|sing_song|generate_video|code_read|code_edit|code_write|code_run)$/.test(tool.name));
-  const review = createExecutionReview(requirementText, { visual: images.length > 0 || history.some(message => message.images?.length) });
   const retrieval = createRetrievalBudget(codeWork?.enabled ? '代码开发' : images.length ? `逐项核验 ${requirementText}` : retrievalText ?? requirementText, { now, timeBudgetMs, clock: lookupControl });
   let lookupDelivery = createLookupDelivery(requirementText, now);
   if (lookupControl) {
-    lookupControl.fallback = () => lookupDelivery.text();
-    lookupControl.delivery = () => lookupDelivery.delivery();
+    lookupControl.fallback = () => needsAudit() ? '' : lookupDelivery.text();
+    lookupControl.delivery = () => needsAudit() ? null : lookupDelivery.delivery();
     lookupControl.review = () => review.report();
     lookupControl.recovery = () => lookupDelivery.recovery;
   }
@@ -364,7 +366,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
   let toolCount = 0;
   let failCount = 0;
   let lastToolOk = true;
-  if (!depth && adapter.deepseekWeb && !codeWork?.enabled && !agent?.profile && !inbox?.length && reverseImageMode(requirementText, images)) {
+  if (!depth && adapter.deepseekWeb && !needsAudit() && !review.report().contract.calculation && !codeWork?.enabled && !agent?.profile && !inbox?.length && reverseImageMode(requirementText, images)) {
     const found = await tryDeepseekQuestion({ adapter, model, text: requirementText, intent: { kind: 'general' }, tools: availableTools, signal, retrieval, lookupControl, emit, review, now, images, requestTitle: !history.length });
     if (found && !inbox?.length) {
       emit({ type: 'text', delta: found.text });
@@ -413,6 +415,11 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
   // 普通问答、查资料：做文档的工具先只列名字（用到时按名字调用或 tool_search 加载）
   // “字大点 / 不要横线”这类短句是在改刚做的文件：做文档的工具要常驻（第一轮 30 题实测：被当成普通问答，先搜工具、再找文件、先试改文字失败，一道题 15 次调用）
   let loader = createToolLoader(light ? [] : questionProfile ? tools : [...tools, ...own], { defer: isQuickLookup(requirementText, images) && !styleRequests(requirementText).length ? DOCUMENT_TOOLS : null, core: codeWork?.enabled ? new Set([...CODE_TASK_CORE, ...taskToolCore(taskIntent, requirementText)]) : makingFile && !pipelineContext && !images.length && !textPosterRequest(requirementText) && !visualSceneRequest(requirementText) && !/架构图|流程图|关系图|拓扑图|生成图片/.test(requirementText) ? DOCUMENT_TASK_CORE : taskToolCore(taskIntent, requirementText, { images, computerTask, strict: pipelineContext }) });
+  const loadAudit = () => {
+    if (!needsAudit()) return;
+    for (const name of ['verify_numbers', 'time_calc', 'web_search', 'fetch_url', 'inspect_image', 'read_image_text']) loader.get(name);
+  };
+  loadAudit();
   const loadGUI = () => { if (availableTools.some(t => t.name === 'computer_look')) for (const name of ['computer_look', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_drag']) loader.get(name); };
   if (!light && (computerTask === 'gui' || computerTaskKind(requirementText, { history }) === 'gui')) loadGUI();
   const diagramRecovery = createDiagramRecovery();
@@ -423,7 +430,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
   const shouldPrefetchLookup = depth === 0 && !strictArch && !sportsScope && !codeWork?.enabled && !light && !images.length && !creativeWithoutLookup(requirementText);
 
   let preClassifiedIntent = null;
-  if (shouldPrefetchLookup && adapter.deepseekWeb && !makingFile && !computerTask && !agent?.profile && !complaint && !questionProfile &&
+  if (shouldPrefetchLookup && !needsAudit() && !review.numeric().guard() && adapter.deepseekWeb && !makingFile && !computerTask && !agent?.profile && !complaint && !questionProfile &&
       !taskIntent.inherited && !inbox?.length && userText === requirementText &&
       !review.report().contract.calculation && !review.report().sourceRequirement) {
     let preferences = LOOKUP_DEFAULT_PREFERENCES;
@@ -490,7 +497,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
   else if (!light && !questionProfile && !codeWork?.enabled && !images.length && (isQuickLookup(requirementText, images) || todayNewsIntent(requirementText) || /深度调研|查资料|联网查询|逐项核验/.test(requirementText))) ctx.dynamic = (ctx.dynamic || '') + '\n' + lookupAnswerNote(lookupIntent(requirementText, { history }), requirementText);
   ctx.dynamic = (ctx.dynamic || '') + historyNote;
   if (codeWork?.enabled) ctx.dynamic = (ctx.dynamic || '') + '\n' + codeWorkBlock(codeWork, codePack);
-  const convo = [...history.map((m) => ({ ...m })), { role: 'user', content: userText, ...(images.length && { images }) }];
+  const convo = [...history.map(({ numericMemory: _memory, ...m }) => m), { role: 'user', content: userText, ...(images.length && { images }) }];
   if (images.length || IMAGE_RECHECK.test(requirementText) || /OCR|读数|数值|重新看|看错|识图|截图/i.test(requirementText)) ctx.dynamic = (ctx.dynamic || '') + '\n' + IMAGE_READING_RULES + '\n图片核对：用户纠正读数或要求OCR时，先用inspect_image读取工作区原图（需要时指定region），不要复述旧识别结果；密集多列用regions最多4个物理分区一次复核，保留列行对应。用户提供数字只能标作用户纠正，不能直接改口称独立看清；不确定必须具体到字符，已看清的部分照常给出。成功回执只能证明本次执行，不能证明数字正确；来源冲突明确报告。没有原图或能力时说明缺失，不声称已重新识别。';
   if (visualSceneRequest(requirementText)) ctx.dynamic = (ctx.dynamic || '') + '\n' + VISUAL_SCENE_GUIDANCE;
   else if (textPosterRequest(requirementText)) ctx.dynamic = (ctx.dynamic || '') + '\n' + POSTER_GUIDANCE;
@@ -534,7 +541,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
     review.revise(said.join('\n'));
     lookupDelivery = createLookupDelivery(review.report().request, now);
     lookupFinal = false; lookupJudged = false;
-    complaint = !images.length && lookupComplaint(said.at(-1));
+    complaint = !needsAudit() && !images.length && lookupComplaint(said.at(-1));
     if (!singleDocumentTask(said.join('\n')) && !own.some(tool => tool.name === plan.tool.name)) {
       own.push(plan.tool);
       loader = createToolLoader([...tools, ...own], { core: taskToolCore(taskIntent, currentRequest, { images, computerTask, strict: pipelineContext }) });
@@ -552,6 +559,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
       loader = createToolLoader([...tools, ...own], { core: taskToolCore(taskIntent, currentRequest, { images, computerTask, strict: pipelineContext }) }); toolHint = loader.hint();
     }
     if(said.some(s=>computerTaskKind(s)==='gui')){loadGUI();toolHint=loader.hint();}
+    loadAudit();
     retrieval.upgrade(said.join("\n"));
     const note = interjection(said);
     emit({ type:'interjection_accepted', count:said.length });
@@ -638,8 +646,10 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
     // 还没调过工具时，回答开头像拒答就先攒着：是服务商的客套拒答就不显示（见 cannedRefusal.js）
     let opening = toolCount === 0 ? '' : null;
     const guardedAnswer = review.guardsAnswer();
-    const lookupEnabled = Boolean(lookupModel) && (infoPrompt || todayNewsIntent(requirementText)) && !light && !images.length && !codeWork?.enabled;
-    const phase = lookupPhase({ enabled: lookupEnabled, step, closing, preFound, messages: convo, final: lookupFinal });
+    const highRisk = !makingFile && !upgraded && !computerTask && !history.some(m => m.images?.length) && review.report().contract.calculation &&
+      (review.numeric().plan.doubt || /合同|工资|税费|财务|工程款|发票|报价单/.test(currentRequest));
+    const lookupEnabled = Boolean(lookupModel) && (highRisk || infoPrompt || todayNewsIntent(requirementText)) && !light && !images.length && !codeWork?.enabled;
+    const phase = lookupPhase({ enabled: lookupEnabled && (!highRisk || lookupFinal), step, closing, preFound, messages: convo, final: lookupFinal });
     const holding = selectingTrash || makingFile || Boolean(checkedText) || guardedAnswer || lookupEnabled && !phase && !lookupJudged;
     const latestData = convo.at(-1);
     const fastData = step === 0 && !['failed', 'input', 'cached'].includes(preFound?.recovery?.state) && ['get_weather', 'get_market_quote', 'get_stock_kline'].includes(preFound?.tool) || lookupDelivery.hasResults && latestData?.role === 'tool' && !latestData.isError && ['web_search', 'fetch_url', 'fetch_json', 'get_weather', 'get_market_quote', 'get_stock_kline'].includes(latestData.name);
@@ -659,7 +669,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
     };
     // 阶段超时仍保留合规半成品；不能因新增缓冲把旧恢复路径变成空答后重跑。
     const releaseSafePartial = () => {
-      if (!guardedAnswer || !held) return;
+      if (!guardedAnswer || !held || needsAudit() || review.report().contract.calculation) return;
       review.checkAnswer(held, now());
       if (!review.report().answerIssues.some((issue) => !SOFT_ANSWER_RULES.has(rewriteRule(issue))) && !review.report().calculationIssue && !review.report().visualIssue) releaseHeld();
     };
@@ -692,12 +702,12 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
     const request = makeRequest(requestCurrent, acceptVisible, () => primaryActivity?.());
     // 测量实际发送的提示与工具说明，动态规则和短说明均计入字符数。
     // 用的哪个模型：中途换了备用的，也照实写
-    const responseNote = [responseGuidance(currentRequest, history, { light, compact: Boolean(questionProfile), model: requestCurrent?.model || model, hasImages: images.length > 0, visibleText: String(convo.filter(m => m.role === 'user').at(-1)?.content || '').slice(0, 1800) }), sourceEvidenceContext(review.report().sourceLedger)].filter(Boolean).join('\n');
+    const responseNote = [review.numeric().instructions, responseGuidance(currentRequest, history, { light, compact: Boolean(questionProfile), model: requestCurrent?.model || model, hasImages: images.length > 0, visibleText: String(convo.filter(m => m.role === 'user').at(-1)?.content || '').slice(0, 1800) }), sourceEvidenceContext(review.report().sourceLedger)].filter(Boolean).join('\n');
     const usingNote = fastAnswer ? `本次公开数据已取得，使用用户配置的日常回答模型 ${requestCurrent.model} 整理；仍须保留来源、日期和数值口径。` : phase ? `本次${phase === 'lookup_plan' ? '检索规划' : '资料取舍与回答'}使用已配置推理模型 ${requestCurrent.model}。` : upgraded ? `当前由用户配置的能力模型 ${cur.model} 继续完成原任务；最多${UPGRADE_CALLS}次请求，原任务预算不增加。` : modelNote && (cur.model !== model ? `${modelNote}\n（原定的 ${model} 出错了，这一轮实际换成了 ${cur.model}。）` : modelNote);
     const measuredSystem = questionProfile ? [BASIC_ANSWER_PROMPT, [ctx.dynamic, agentNote, usingNote, responseNote, imagePreferenceNote, voice && VOICE_NOTE].filter(Boolean).join('\n\n')] : light ? [LIGHT_PROMPT, [ctx.dynamic, agentNote, usingNote, responseNote, imagePreferenceNote, voice && VOICE_NOTE].filter(Boolean).join('\n\n')] : [infoPrompt ? INFO_PROMPT : STABLE_PROMPT, [ctx.dynamic, agentNote, usingNote, dialoguePolicy(review.report().request), responseNote, imagePreferenceNote, capabilities, computerNote, requirementContext, toolHint, singleDocumentTask(review.report().request) && '单份文档由文档引擎内部规划和检查；如需外层计划只列一次，不用update_plan逐节重复同步。有效产物回执可直接交付，不重复查找、读回或重做。', review.contractNote(), documentRouteNote(review.report().request), creativeWithoutLookup(currentRequest) && CREATIVE_NOTE, voice && VOICE_NOTE].filter(Boolean).join('\n\n')];
     const measuredTools = lookupFinal ? [] : closing ? (retrieval.extensive ? loader.list().filter((t) => !WEB_TOOLS.has(t.name)) : []) : loader.list();
     const requestTools = measuredTools.filter((tool) => allowWebSearch || !WEB_TOOLS.has(tool.name) && tool.name !== 'delegate_task').map(conciseTool);
-    const projection = projectLookupMessages(convo, { historyLength: history.length, archive, query: currentRequest, enabled: retrieval.intent?.lookup === true && !light && !images.length && !history.some(message => message.images?.length) && !computerTask && !makingFile && !codeWork?.enabled && !pipelineContext && infoPrompt && !extensiveRetrieval(currentRequest) });
+    const projection = projectLookupMessages(convo, { historyLength: history.length, archive, query: currentRequest, enabled: !needsAudit() && retrieval.intent?.lookup === true && !light && !images.length && !history.some(message => message.images?.length) && !computerTask && !makingFile && !codeWork?.enabled && !pipelineContext && infoPrompt && !extensiveRetrieval(currentRequest) });
     if (projection.savedChars || projection.droppedMessages) emit({ type: 'diagnostic', phase: 'request_context', savedChars: projection.savedChars, droppedMessages: projection.droppedMessages });
     emit({ type: 'diagnostic', phase: 'model_start', model: requestCurrent.model, protocol: requestCurrent.adapter.kind, closing, purpose: phase || callPurpose(convo, closing), ...measureModelInput({ system: measuredSystem, messages: projection.messages, tools: requestTools }), ...measureModelTokens({ system: measuredSystem, messages: projection.messages, tools: requestTools }), inputChars: projection.messages.reduce((sum, item) => sum + String(item.content || '').length, 0) });
     try {
@@ -832,6 +842,17 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
       if (rest.text) { if (holding) held += rest.text; else { const visible = repositoryStream.push(rest.text); if (visible) showText(visible); } }
     }
     if (!holding) { const tail = repositoryStream.push('', true); if (tail) showText(tail); }
+    // 复用用户配置的推理档，仅一次，沿用模型步数和截止时间；无图片，无工具副作用。
+    if (highRisk && lookupEnabled && !lookupJudged && !closing && !depth && step + 1 < limit && !signal?.aborted &&
+        lookupModel.model !== cur.model && !r.toolCalls.length && r.stop !== 'pause_turn' && held.trim() &&
+        review.report().calculation === 'tool_checked' && !review.numeric().plan.kind &&
+        !review.checkAnswer(held, now()).length && (!lookupControl || lookupControl.remaining() > 8000)) {
+      lookupJudged = lookupFinal = true;
+      emit({ type: 'diagnostic', phase: 'numeric_review', model: lookupModel.model });
+      convo.push({ role: 'assistant', content: held, toolCalls: [] });
+      convo.push({ role: 'user', content: '（独立复核：以用户原始条件、单位和真实工具结果为准，逐笔重算核对草稿的遗漏、依据、正负和合计。只输出核对后的最终答案，无法核实则具体说明，不再调用工具。）' });
+      continue;
+    }
     if (lookupEnabled && !fastAnswer && !phase && !lookupJudged && !r.toolCalls.length && r.stop !== 'pause_turn' && lookupDelivery.hasResults && (!review.report().sourceRequirement || review.report().candidateSources.length) && !review.report().contract.calculation && held.trim()) {
       // 中间主模型若直接写了答案，最多转交推理档一次作最终取舍；不额外做一次规划，也不先展示未审的两份答案。
       convo.push({ role: 'assistant', content: held, toolCalls: [], raw: r.raw });
@@ -850,6 +871,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
       const canCheckNumbers = availableTools.some(tool => /^(?:verify_numbers|time_calc|run_javascript|run_python)$/.test(tool.name));
       // 只是链接名/格式数量这类交付说法对不上：程序直接改正并附提示，不再让模型重写（重写时模型会回“已修正，上一版……”，主回答反而丢了）
       const onlyClaims = issues.length && issues.every(issue => rewriteRule(issue) === 'delivery_claim');
+      if (issues.length && highRisk && lookupFinal) lookupFinal = false;
       if (issues.length && !onlyClaims && answerRepairs < 1 && !closing && !signal?.aborted && cur.adapter.kind !== 'mock' && (!review.report().calculationIssue || canCheckNumbers)) {
         answerRepairs++;
         // 评测统计：这次重写是哪条核对规则触发的（只记规则名，不记回答）
@@ -877,7 +899,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
       if (review.report().calculation === 'failed' && !(/工具没能计算[，,；;。\s]*以下按常识推算/.test(held) && !/已通过.*校验|校验(?:已)?通过|工具(?:已)?(?:验证|核验|计算)成功/.test(held))) held = '关键数值校验失败，请人工复核。';
       else if (review.report().calculationIssue && ACK_ONLY.test(held.trim())) held = '关键数值尚未完成工具校验，请人工复核。';
     }
-    if (!r.toolCalls.length && holding) {
+    if (!r.toolCalls.length && holding && !needsAudit() && !review.report().auditIssue && !review.report().contract.calculation) {
       const substitute = lookupDelivery.substitute(held);
       if (substitute && !lookupAnswerIssues(requirementText, substitute, now()).length) held = substitute;
     }
@@ -891,6 +913,14 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
       convo.push({ role: 'user', content: `（系统交付核对，前一段暂未展示给用户。）${deliveryRepair}只补救具体缺口，成功后给出一份完整最终答复；不要重复之前失败的结论。无法补救就如实说明并保留可用文件。` });
       emit({ type: 'tool_progress', id: 'delivery-check', text: '正在核对并补齐交付文件…' });
       continue;
+    }
+    if (guardedAnswer && !r.toolCalls.length) {
+      const state = review.report();
+      // 暂停、超时、工具中间话术都不能抢先发布未验算的数字。已有文档与图像验收优先。
+      if (r.stop === 'pause_turn') { if (needsAudit() || state.contract.calculation) held = ''; }
+      else if (state.auditIssue && !state.visualIssue && state.answerIssues.length === 1 && state.calculation !== 'failed') held = review.numeric().render();
+      else if (!state.answerIssues.length && !state.visualIssue && !state.calculationIssue && !state.sourceIssue &&
+        !makingFile && !state.contract.media && !state.contract.coding) held = review.numeric().render() || held;
     }
     if (!guardedAnswer || !r.toolCalls.length) releaseHeld();
     finalText += stepText;
@@ -908,7 +938,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
       // 单页Word/单张图片已有真实验收及交付链接，只同步回执已证明的行政步骤，不再为勾计划调用模型。
       const completedSteps = review.completeDelivery(plan.steps, stepText);
       if (completedSteps) await plan.tool.run({ steps: completedSteps });
-      if (guardedAnswer && (acceptance.calculationIssue || acceptance.visualIssue) && !acceptance.contract.formats.length && !acceptance.contract.coding && !acceptance.contract.remembering && !acceptance.contract.askingMemory && !acceptance.sourceRequirement && !unfinished(plan.steps).length) break;
+      if (guardedAnswer && (acceptance.auditIssue || acceptance.calculationIssue || acceptance.visualIssue) && !acceptance.contract.formats.length && !acceptance.contract.coding && !acceptance.contract.remembering && !acceptance.contract.askingMemory && !acceptance.sourceRequirement && !unfinished(plan.steps).length) break;
       // 收尾核对：写代码的任务最多提醒两次；文档等其他任务只提醒一次，文件验过能用就交付，不反复核实
       // 普通问题也算数时照样提醒用计算工具核对（核一下几秒；不然回答末尾挂“数值计算尚未核对”）
       const maxChecks = wroteCode || review.report().contract.coding ? 2 : 1;
@@ -991,7 +1021,7 @@ async function runAgentLoop({ adapter, model, history, userText, images = [], to
       if (!stuck && limit < hardCap) limit = Math.min(hardCap, limit + maxSteps);
     }
   }
-  return finishAgentRun({ step, limit, retrievalStopped, retrieval, stuck, review, nativeSearchCalls, light, signal, quiet, toolCount, lastToolOk, failCount, userText, finalText, emit, lookupRecovery: lookupDelivery.recovery, lookupFallback: lookupDelivery.text(), lookupDeadline, answerCompleted: lookupControl?.phased && answerCompleted, autoExtend: false });
+  return finishAgentRun({ step, limit, retrievalStopped, retrieval, stuck, review, nativeSearchCalls, light, signal, quiet, toolCount, lastToolOk, failCount, userText, finalText, emit, lookupRecovery: lookupDelivery.recovery, lookupFallback: needsAudit() ? '' : lookupDelivery.text(), lookupDeadline, answerCompleted: lookupControl?.phased && answerCompleted, autoExtend: false });
 }
 
 /** 保留旧导出的深度研究预算；普通查询默认预算见 retrievalBudget.js。 */

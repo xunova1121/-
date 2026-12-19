@@ -43,7 +43,12 @@ export function createTurnInputs(app) {
             .map((m) => m.ts)
         : []
     );
-    const llmHistory = recent.map(({ role, content, ts }) => ({ role, content, ...(withImages.has(ts) && { images: recentImages.get(ts) }) }));
+    const llmHistory = recent.map(({ role, content, ts, numericMemory }) => ({
+      role,
+      content,
+      ...(numericMemory && { numericMemory }),
+      ...(withImages.has(ts) && { images: recentImages.get(ts) })
+    }));
     if (echo) app.rememberTurn('user', userText, { ts: submittedAt, ...(thumbs.length && { thumbs }) });
     if (imgs.length) {
       recentImages.set(

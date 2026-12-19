@@ -443,7 +443,7 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
       // 智能体配置里写了步骤：按工作流逐步执行（每步仍走 runAgent，见 workflowRun.js）
       const r = await (agent?.profile?.steps?.length ? runWorkflow : runAgent)({
         adapter, model, fallbacks, lookupPreferences: () => taskLookup.preferences(), lookupModel: createLookupModel(cfg, value => { const picked = makeAdapter(value); return { ...picked, adapter: evaluationAdapter(picked.adapter) }; }), lookupAnswerModel: createLookupAnswerModel(cfg, value => { const picked = makeAdapter(value); return { ...picked, adapter: evaluationAdapter(picked.adapter) }; }), maxSteps: policy.maxSteps, maxTotalSteps: policy.maxTotalSteps, codeWork, ...sight(cfg, task), hedgeMs: cfg.hedgeBackup === false ? 0 : hedgeFor(effortFor(kind, task.text, cfg)), modelNote: modelNote(cfg, { provider: route.cfg.provider, model }),
-        history: unsummarized(history, session.summary).map(({ role, content }) => ({ role, content })),
+        history: unsummarized(history, session.summary).map(({ role, content, numericMemory }) => ({ role, content, ...(numericMemory && { numericMemory }) })),
         userText: task.resumeFrom ? task.text+'\n\n'+checkpointRecoveryText(task.resumeFrom) : task.text, requirementText: taskIntent.requirementText, taskIntent, capabilityRoutes, images: task.images, agent,
         // 日常闲聊少想一点（首字更快）；要查证、分析、算结果的不省
         effort: effortFor(kind, task.text, cfg),
@@ -510,7 +510,7 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
     clearTimeout(task.codeDeadline);
     const timing = task.timing.finish();
     const completedAt = now();
-    const extra = { ...(task.files.size && taskFileDelivery(task)), ...(task.sports && { sports: task.sports }), ...(task.markets?.length && { markets: task.markets }), ...(task.failedSteps?.length && { failures: task.failedSteps }), timing, ...(task.review?.outcome && { review: { outcome: task.review.outcome, issueCount: task.review.warnings?.length || 0 } }), ...(usedTools.length && { tools: [...new Set(usedTools)] }), ...(task.files.size && { files: [...task.files].slice(-12) }) };
+    const extra = { ...(task.files.size && taskFileDelivery(task)), ...(task.sports && { sports: task.sports }), ...(task.markets?.length && { markets: task.markets }), ...(task.failedSteps?.length && { failures: task.failedSteps }), timing, ...(task.review?.numericMemory && { numericMemory: task.review.numericMemory }), ...(task.review?.outcome && { review: { outcome: task.review.outcome, issueCount: task.review.warnings?.length || 0 } }), ...(usedTools.length && { tools: [...new Set(usedTools)] }), ...(task.files.size && { files: [...task.files].slice(-12) }) };
     clearTimeout(task.draftTimer);
     clearTimeout(task.checkpointTimer); task.checkpointTimer = null; // 下面一起写最终的检查点
     evidence.flush().catch(() => {});
