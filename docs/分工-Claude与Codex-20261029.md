@@ -1,5 +1,6 @@
 # Claude / Codex 分工（2026-10-29，用户确认：难的 Claude 做，其余 Codex 做）
 
+<!-- Codex：按用户要求升级任务合约、数值和来源复核、记忆、工作流团队、模型调度、会话恢复与知识检索，协调涉及共享 agent、服务端和客户端模块。 -->
 <!-- Codex：本批修改 agent 计算验收、来源核对、会话内数值记忆及三端传递，保留已有文档和模型分工。 -->
 2026-12-02 已发布 1.0.514。固定构建 `0f2fcd4` 与运行清单源码 `7fd1c7a`。4,828 项单元测试、真实 Excel 打印与海报 Office 导出通过。两仓 7 份公开资产和自动更新索引已实际下载核对。[构建](https://github.com/xunova1121/-/actions/runs/46827575273) · [发布](https://github.com/xunova1121/weiyang-release/releases/tag/desktop-v1.0.514)
 

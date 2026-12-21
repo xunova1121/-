@@ -1,3 +1,5 @@
+import { matchesWorkbook } from './workbookProof.js';
+import { sourceAmounts, explicitRows, checkTotals, slot, unsupportedClaim } from './amountProof.js';
 import { verifyNumbers } from './verifyNumbers.js';
 import { pageReadSources } from './pageReadReceipt.js';
 import { renderAmounts } from './checkedAmounts.js';
@@ -13,7 +15,7 @@ function evidenceGrade(pages, searched, text) {
   for (const n of digits(text).slice(0, 12)) {
     const outlets = new Set(pages.filter(p => /(^|\.)(?:news\.cn|people\.com\.cn|cctv\.com|chinanews\.com\.cn|xinhuanet\.com)$/.test(p.host)
       && digits(p.body).includes(n)).map(p => p.host.replace(/^(?:www\.|[a-z]+\.)?(news\.cn|people\.com\.cn|cctv\.com|chinanews\.com\.cn|xinhuanet\.com)$/, '$1').replace('xinhuanet.com', 'news.cn')));
-    if (outlets.size >= 2) return 'B';
+    if (outlets.size >= 2 && !(Number.isInteger(n) && n>=1900 && n<=2100 && String(text).includes(String(n)+'年'))) return 'B';
   }
   return searched || pages.length ? 'C' : 'D';
 }
@@ -21,7 +23,7 @@ const digits = text => (String(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
 const money = /(?:金额|合计|总计|总额|总价|亏|赚|工资|税费|支出|收入|货款|盈利|利润|盈亏|成本|返奖|百分比|增长率|总重|平均数|中位数)/;
 const trimText = text => String(text).replace(/[*_]|(?<=\d)[,，](?=\d{3}(?:\D|$))/g, '');
 const FIELD = [
-  ['total', /(?:合计|总计|总价|总金额|加起来)(?:金额|为|是|共|约|等于|[:：=\s])*([+-]?\d+(?:\.\d+)?)/g],
+  ['total', /(?:合计|总计|共计|总额|总价|总金额|加起来)(?:金额|为|是|共|约|等于|[:：=\s])*([+-]?\d+(?:\.\d+)?)/g],
   ['amount', /货款(?:为|是|共|约|[:：=\s])*([+-]?\d+(?:\.\d+)?)/g],
   ['net', /净重(?:为|是|共|约|[:：=\s])*([+-]?\d+(?:\.\d+)?)/g],
   ['average', /平均(?:数|值)?(?:为|是|约|[:：=\s])*([+-]?\d+(?:\.\d+)?)/g],
@@ -77,10 +79,10 @@ function mismatch(result, text) {
 }
 
 // 原始数据只在本轮短暂使用；跨轮只传数字摘要，不传网页正文、图片或模型分析。
-function snapshot(action, result, data) {
+function snapshot(action, result, data, objectIndex) {
   const numbers = Object.fromEntries(Object.entries(result).filter(([, n]) => Number.isFinite(n)).slice(0, 12));
   if (!Object.keys(numbers).length) return;
-  return { action, ...numbers, ...(result.matches && { issue: Number(data.issue) || undefined, counts: result.matches.slice(0, 20).map(m => m.count) }),
+  return { action, ...numbers, ...(objectIndex && {objectIndex}), ...(result.matches && { issue: Number(data.issue) || undefined, counts: result.matches.slice(0, 20).map(m => m.count) }),
     ...(result.items && result.items.length <= 12 && { rows: result.items.map(m => [m.cost, m.income]) }) };
 }
 
@@ -96,6 +98,8 @@ function rowMismatch(result, text) {
 
 function ledgerMismatch(plan, request, result) {
   if (/两张|两笔/.test(request) && result.items.length !== 2) return true;
+  const explicit=explicitRows(request);
+  if (explicit.length && JSON.stringify(explicit)!==JSON.stringify(result.items.map(r=>[r.cost,r.income]))) return true;
   if (!plan.inherit || /更正|改成|实际是|改为/.test(request)) return false;
   const earlier = plan.memory.filter(m => m.action === 'match_rows' && Number.isFinite(m.net));
   if (earlier.length < 2) return false;
@@ -163,6 +167,7 @@ export function createNumericAudit(request, { history = [], images = 0 } = {}) {
   if (plan.inherit) for (const m of history.slice(-12)) {
     if (m.role === 'user' && plan.context.includes(String(m.content).slice(0, 700))) addMaterial(m.content);
   }
+  const totals = new Map();
   let last, grade, timeResult, codeResult = false, scalarResult = false, issue = '', checked = false, searched = false;
   function record(tool, ok, args, output) {
     if (ok && tool === 'web_search' && String(output).trim()) searched = true;
@@ -189,19 +194,37 @@ export function createNumericAudit(request, { history = [], images = 0 } = {}) {
     try { result = JSON.parse(output); } catch { return; }
     scalarResult = Number.isFinite(result);
     if (!result || typeof result !== 'object' || Array.isArray(result) || result.error || !args.action) return;
-    if (['award', 'settle', 'match_rows'].includes(args.action)) {
+    if (['award', 'settle', 'match_rows','money_total'].includes(args.action)) {
       // 再从结构化输入重建，不接受外部同名工具返回的任意表格或金额。
       try {
         if (JSON.stringify(verifyNumbers(args.action, args.data)) !== JSON.stringify(result)) return;
       } catch { return; }
     }
-    last = { action: args.action, data: args.data || {}, result };
+    const index = Number.isSafeInteger(args.data?.objectIndex) && args.data.objectIndex>0 && args.data.objectIndex<=99 ? args.data.objectIndex : /分别|各自/.test(request) ? 0 : slot(request);
+    last = { action: args.action, data: args.data || {}, result, index };
+    if (args.action === 'money_total' && (totals.size<32||totals.has(index))) totals.set(index || -(totals.size+1),last);
   }
-  function problem(text, contract, status) {
+  function problem(text, contract, status, file) {
     const claim = text.split(/[。！；\n]/).find(s => originalClaim.test(s) && !denied.test(s));
     if (claim && (!pages.length || /官网|官方/.test(claim) && !pages.some(p => official(p.host)))) return '没有与“已核对原文”相符的读取回执。请先读相关原文或撤回该说法。';
     if (plan.evidence && !pages.length && !denied.test(text)) return '需要重新读取原文，不能沿用旧回答作为证据。';
-    if (!contract.calculation || contract.formats.length || contract.coding || contract.media) return '';
+    for (const sentence of text.split(/[。！；\n]/)) {
+      if(originalClaim.test(sentence) && !denied.test(sentence) && unsupportedClaim(pages.filter(p=>!/官网|官方/.test(sentence)||official(p.host)),sentence))
+        return '没有与该结论相符的原文回执，请核对主体、日期、单位和数字。';
+    }
+    if (!contract.calculation || contract.coding || contract.media) return '';
+    const amounts = sourceAmounts(trimText(request));
+    if (amounts.length>1 && last && last.action!=='money_total' && !plan.kind && !/百分|增长|占比|差额|平均/.test(request)) return '合计需要对应原始输入的金额求和回执。';
+    if (last?.action==='money_total' && /分别|各自/.test(request) && (totals.size>1 || /两张|两笔|第二[张笔]/.test(request))) {
+      if(totals.size<2) return '多笔合计缺少独立的计算回执。';
+      return checkTotals([...totals.values()],trimText(text)) ? '' : '请按原件编号逐笔列出各项合计，核对每笔金额。';
+    }
+    if (contract.formats.includes('xlsx') && last && (last.action === 'settle' || amounts.length > 1 && last.action === 'money_total')) {
+      if (!matchesWorkbook(file, last.action, last.result, amounts)) {
+        const columns = last.action === 'settle' ? '支出、收入、净额' : '金额';
+        return 'Excel读回的明细或合计缺失、含糊或与本轮金额不一致。请核对单表中的' + columns + '列与合计行。';
+      }
+    }
     if (timeResult && !last && mismatch(timeResult, text)) return '回答中的时间或天数与本轮日期运算结果不一致。';
     if (plan.kind === 'award') {
       if (!last?.result.levels || last.action !== 'award') return '请先读取奖金规则并用verify_numbers的award查表。';
@@ -218,13 +241,23 @@ export function createNumericAudit(request, { history = [], images = 0 } = {}) {
       return ticketProof(last.data, last.result, materials, pages);
     }
     if (plan.kind === 'settle' && (!last?.result.items || last.action !== 'settle')) return '请用verify_numbers的settle逐笔列支出与收入，计算净额。';
+    // 仅在两笔纯文本收支无歧义、没有额外费用/文档时，程序独立取数重算。
+    if(last?.action==='settle' && !contract.formats.length && !plan.inherit &&
+       /^(?:两张票|两笔)(?:投入|支出|成本|花费)/.test(request) && !/另|税|费率|手续费|扣|除|改|但|如果|补充|折|美元|外币/.test(request) &&
+       (request.match(/\d+(?:\.\d+)?/g)||[]).length===3){
+      const rows=explicitRows(request).map(([cost,income])=>({cost,income}));
+      if(rows.length===2 && ledgerMismatch(plan,request,last.result)){
+        try {last={action:'settle',data:{rows},result:verifyNumbers('settle',{rows}),recalculated:true};}
+        catch {return '收支无法按原文重新计算，请核对金额和单位。';}
+      }
+    }
     if (last?.action === 'settle' && ledgerMismatch(plan, request, last.result)) return '逐笔收支与本次要求或前面已计算的票据不符，请复核是否漏算或重复。';
     if (plan.kind === 'compare' &&
         last?.action !== 'match_rows' && !codeResult) return '需要按原始数字逐行比对。';
     if (plan.active && money.test(request) && last && /^(date_add|date_difference|gestational_age|unit_convert)$/.test(last.action)) return '日期或换算结果不能代替金额计算。';
     if (last?.action === 'money_total') {
-      const inputs = [...trimText(request).matchAll(/([+-]?\d+(?:\.\d+)?)\s*元/g)].map(m => Number(m[1]));
-      if (inputs.length > 1 && /合计|加起来|总金额/.test(request) && !/扣|税|优惠|折|运费|费率|减|不含|除外|一共是|合计\s*\d/.test(request) &&
+      const inputs = amounts;
+      if (inputs.length > 1 &&
           inputs.slice().sort().join() !== last.data.amounts?.slice().sort().join()) return '合计所用金额与原始输入不一致。';
     }
     if (last?.action === 'money_total' && rowMismatch(last.result, text)) return '表格合计与金额回执不符，请核对各行与正文。';
@@ -240,15 +273,16 @@ export function createNumericAudit(request, { history = [], images = 0 } = {}) {
   return {
     plan, record, instructions: numericInstructions(plan),
     guard: () => plan.active || /原文|官网|官方|查证|核实|核对来源/.test(request) && (searched || /原文|官网|官方/.test(request)),
-    check(text, contract, status) {
+    check(text, contract, status, file) {
       checked = true;
       grade = evidenceGrade(pages, searched, String(text));
-      issue = problem(String(text), contract, status);
+      issue = problem(String(text), contract, status, file);
+      if(issue?.includes('相符的原文回执')) grade='C';
       return issue;
     },
     issue: () => issue,
     grade: () => grade,
-    memory: () => checked && !issue && last ? snapshot(last.action, last.result, last.data) : undefined,
+    memory: () => checked && !issue && last && !(totals.size>1 && /分别|各自/.test(request)) ? snapshot(last.action, last.result, last.data, last.index) : undefined,
     render() {
       if (issue && last?.result.matches && issue.startsWith('缺少对应玩法')) {
         const counts = last.result.matches.map(m => '第' + m.index + '注命中' + m.count + '个' +
@@ -270,8 +304,11 @@ export function createNumericAudit(request, { history = [], images = 0 } = {}) {
         return '按快乐8选六奖金表，' + last.result.levels.map(l => '中' + l.count + '个为' + l.amount + '元').join('，') + '。' +
           (rule ? '\n\n规则来源 ' + rule.url : '\n\n按本轮材料核算，未确认官方规则链接。');
       }
+      if (last?.action==='money_total' && sourceAmounts(trimText(request)).length>1 &&
+        !/分别|各自|明细|解释|分析|比较|对比|列出|表格|平均/.test(request) && request.length<=64 &&
+        /合计|总计|共计/.test(request)) return '合计 '+last.result.total+'元。';
       if (!['settle','match_rows'].includes(last?.action)) return '';
-      const source = last.action === 'match_rows' && last.data.game ? last.data.game + '第' + last.data.issue + '期，按提供的号码与规则比对。\n\n' : '按输入数据逐笔核算。\n\n';
+      const source = last.recalculated?'已按你原文中的两笔收支重新核算。\n\n':last.action === 'match_rows' && last.data.game ? last.data.game + '第' + last.data.issue + '期，按提供的号码与规则比对。\n\n' : '按输入数据逐笔核算。\n\n';
       const urls = pages.filter(p => /(^|\.)cwl\.gov\.cn$/.test(p.host)).slice(0, 3).map(p => p.url);
       return source + renderAmounts(last.result) + (last.data.game && urls.length ? '\n\n本轮读取 ' + urls.join(' ') : '');
     }

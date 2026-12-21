@@ -590,3 +590,59 @@ describe('引导在原任务收尾时才送到（2026-11-17 用户：选了引�
   expect(messages.at(-1)).toMatchObject({ role: 'assistant', content: '已按补充调整' });
  });
 });
+
+it('部分完成单独保存缺项，继续收到缺项提示，不把半成品当作完成',async()=>{
+  const prompts=[];
+  const adapter={kind:'mock',async stream({messages,onText}){
+    prompts.push(messages.at(-1).content);
+    onText('未能取得文件。');
+    return {text:'未能取得文件。',toolCalls:[],stop:'end_turn'};
+  }};
+  const runner=createTaskRunner({getConfig:async()=>({...await mockCfg(),autoMemory:false}),makeAdapter:()=>({model:'m',adapter}),makeTools:()=>[]});
+  const first=await runner.start({sessionId:'partial-resume',text:'生成Excel报销明细表'});
+  await until(()=>runner.get(first.id).status==='done');
+  const session=await sessions.get(first.sessionId);
+  expect(session.taskCheckpoint.acceptance).toBe('partial');
+  expect(session.taskCheckpoint.gaps).toContain('file:xlsx');
+  const second=await runner.start({sessionId:first.sessionId,text:'继续'});
+  await until(()=>runner.get(second.id).status==='done');
+  expect(prompts.at(-1)).toContain('未完成的验收项');
+  expect(prompts.at(-1)).toContain('生成Excel报销明细表');
+});
+
+it('授权本机知识库只注入本轮，不持久化原片段，之后普通对话不能继续注入',async()=>{
+  const prompts=[];
+  const adapter={kind:'mock',async stream({messages,onText}){
+    prompts.push(JSON.stringify(messages));
+    onText('收到');
+    return {text:'收到',toolCalls:[],stop:'end_turn'};
+  }};
+  const runner=createTaskRunner({getConfig:async()=>({...await mockCfg(),autoMemory:false}),makeAdapter:()=>({model:'m',adapter}),makeTools:()=>[]});
+  const localPassages=[{n:2,name:'报销规定',text:'本机临时片段-123',docId:'test'}];
+  const a=await runner.start({text:'引用本机知识库：查询报销规定',localPassages});
+  await until(()=>runner.get(a.id).status==='done');
+  expect(prompts.at(-1)).toContain('本机临时片段-123');
+  expect(JSON.stringify(await sessions.get(a.sessionId))).not.toContain('本机临时片段-123');
+  const b=await runner.start({sessionId:a.sessionId,text:'你好',localPassages});
+  await until(()=>runner.get(b.id).status==='done');
+  expect(prompts.at(-1)).not.toContain('本机临时片段-123');
+  const c=await runner.start({sessionId:a.sessionId,text:'引用本机知识库：未找到的资料'});
+  await until(()=>runner.get(c.id).status==='done');
+  expect(prompts.at(-1)).toContain('本轮未取得本机知识库匹配片段');
+  expect(prompts.at(-1)).not.toContain('本机临时片段-123');
+});
+
+it('同账号长任务期间，另一会话可以用空闲并发位打招呼，写任务仍排队',async()=>{
+  const userAccess={run:(_id,fn)=>fn(),current:()=>'user',active:()=>true};
+  const held=heldAdapter();
+  const adapter={kind:'mock',stream(opts){return opts.messages.at(-1).content==='你好'?scripted([{text:'你好'}]).stream(opts):held.stream(opts);}};
+  const runner=createTaskRunner({getConfig:async()=>({...await mockCfg(),autoMemory:false}),makeAdapter:()=>({model:'m',adapter}),makeTools:()=>[],userAccess,maxRunning:2});
+  const a=await runner.start({text:'写一份说明'});
+  await until(()=>runner.get(a.id).status==='running');
+  const b=await runner.start({text:'写第二份说明'});
+  const c=await runner.start({text:'你好'});
+  await until(()=>runner.get(c.id).status==='done');
+  expect(runner.get(b.id).status).toBe('queued');
+  runner.stop(b.id);
+  runner.stop(a.id);
+});

@@ -1,3 +1,5 @@
+import { useLocalKnowledge, passages } from '../../shared/knowledgePassage.js';
+import { search as searchKnowledge } from '../agent/knowledge.js';
 import { withDiagnostics } from './localDiagnostics.js';
 import { noteTaskFile, taskFileDelivery } from '../agent/taskFileReceipts.js';
 import { nestFileScope } from './nestFileScope.js';
@@ -438,7 +440,13 @@ export function createTurn(app) {
         }
         for (const f of files) await client.upload(f.path, await ws.readBlob(f.path)); // 发来的附件先传到服务器的工作区
         // 追问前面发过的图（“这个图……”）：本机模式靠历史里带图，服务器那边没有这些图，一起发过去（最多 4 张）
+        const localPassages =
+          useLocalKnowledge(o.userText) && o.userText === userText
+            ? passages(o.userText, await searchKnowledge(o.userText.replace(/^[^：:]+[：:]/, ''), 3))
+            : [];
+        if (ctrl.signal.aborted || app.server !== client) throw new DOMException('会话服务器已切换或任务已取消', 'AbortError');
         return runRemote(client, {
+          localPassages,
           sessionId: o.sessionId,
           userText: o.userText,
           submittedAt,
@@ -581,7 +589,10 @@ export function createTurn(app) {
         }
       );
       app.dashboard.setLatency(firstTokenMs, total);
-      app.hud.think(`✓ 完成 · ${(total / 1000).toFixed(1)}s${result.toolCalls ? ` · ${result.toolCalls} 个工具` : ''}`, 'ok');
+      app.hud.think(
+        `${turn.reviewOutcome === 'partial' ? '部分完成' : '✓ 完成'} · ${(total / 1000).toFixed(1)}s${result.toolCalls ? ` · ${result.toolCalls} 个工具` : ''}`,
+        'ok'
+      );
       $('#hud-latency').textContent = firstTokenMs !== null ? `${Math.round(firstTokenMs)} ms` : '—';
       if (result.text)
         wp({
@@ -597,6 +608,7 @@ export function createTurn(app) {
         result.text || '（完成）',
         {
           ts: turn.completedAt,
+          ...(turn.checkHistory && { checkHistory: turn.checkHistory }),
           ...(turn.numericMemory && { numericMemory: turn.numericMemory }),
           ...(turn.sports && { sports: turn.sports }),
           ...(turn.markets?.length && { markets: turn.markets }),

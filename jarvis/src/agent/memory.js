@@ -178,10 +178,15 @@ async function rememberOne(content, category, { importance, source, evidence, se
   const duplicate = all.find(m=>!m.validTo && norm(m.content)===content);
   // 自动提炼有冲突时先保留为候选，不能直接覆盖用户已确认的记录。
   const { action, target } = duplicate ? { action: 'NOOP', target: duplicate } : await decide(content, category, all, vec);
+  if (automatic && (action==='UPDATE' || target?.conflictsWith) && attributeOf(content)==='name' &&
+      !/(?:改名|改叫|纠正|现在叫|以后叫|其实叫|记错|真正的名字)/.test(evidence)) {
+    pending=true;
+    if(!source.includes('待核实')) source+=' · 身份冲突待核实';
+  }
   const t = now();
   if (action === 'NOOP') {
     // 另一段对话里又总结出同一件事：算她自己核实过了，转正（同一段对话里重复提炼不算）
-    const repeated = pending && target.pending && !needsPreferenceConfirmation && !target.needsPreferenceConfirmation && sessionId && target.sessionId && sessionId !== target.sessionId;
+    const repeated = (!target.conflictsWith || attributeOf(content)!=='name') && pending && target.pending && !needsPreferenceConfirmation && !target.needsPreferenceConfirmation && sessionId && target.sessionId && sessionId !== target.sessionId;
     if (repeated) {
       pending = false;
       source = target.source.replace('待核实', '两段对话都提到，已自动核实');
@@ -361,17 +366,32 @@ export async function reflect(turns, { episode = true, session = null, evaluatio
       const summary = String(j.summary || '');
       const topics = Array.isArray(j.topics) ? j.topics.slice(0, 5).map(String) : [];
       const open = Array.isArray(j.open) ? j.open.map(String) : [];
-      if (Array.isArray(j.done)) await resolveOpen(pending.filter((o) => j.done.some((d) => lexicalSim(String(d), o.text) >= 0.6)));
+      if (Array.isArray(j.done)) await settleOpen(pending,userLines,j.done);
       return { memories: [...styles, ...await saveFacts(facts, userLines, session)], episode: episode && summary ? await addEpisode({ summary, topics, turns: turns.length, session, open }) : null };
     } catch { /* 模型输出不合格：退回规则 */ }
   }
   const facts = ruleFacts(userLines.join('\n'));
   const summary = `用户：${userLines.slice(-3).map((l) => l.slice(0, 40)).join('；')}`;
-  const text = userLines.join('\n');
-  await resolveOpen(pending.filter((o) => lexicalSim(text, o.text) >= 0.5 || userLines.some((l) => lexicalSim(l, o.text) >= 0.5)));
+  await settleOpen(pending,userLines);
   return { memories: [...styles, ...await saveFacts(facts, userLines, session)], episode: episode ? await addEpisode({ summary, turns: turns.length, session, open: ruleOpen(userLines) }) : null };
 }
 
+// 相似度只用于定位，销项必须有明确语义。接办只暂停旧提醒，保留原事项。
+async function settleOpen(items,lines,done=null) {
+  for(const line of lines) {
+    if (quotedExample(line) || /还没|没做|没有|尚未|未完成|怎么|为什么|催|进度|了吗|了没|[?？]|(?:不|别|勿|未|没|禁止).{0,5}取消|是否|如果|假如/.test(line)) continue;
+    const matches=items.filter(o=>lexicalSim(line,o.text)>=0.5);
+    if(matches.length!==1) continue;
+    const item=matches[0];
+    if (/现在帮我|现在继续|别再提醒|不用提醒/.test(line)) {
+      const e=await episodes.get(item.episodeId);
+      if(e) await episodes.put({...e,openOffered:{...e.openOffered,[item.text]:OPEN_OFFER_LIMIT}});
+    } else if (/已(?:经)?.{0,15}(?:办完|完成|做完|处理完|解决)|取消|不做了|不用做了/.test(line) &&
+       (!done || done.some(d=>String(d)===item.text))) await resolveOpen([item]);
+  }
+}
+
+const quotedExample = s=>/翻译|代写|示例|举例|假设|比如|引用|原文|例句|角色扮演|[“「‘"']\s*我|(?:他说|她说|写着)[：:]/.test(s);
 /** 离线规则：用户说“下次 / 明天 / 回头再……”的事记为未完成 */
 export function ruleOpen(userLines) {
   const out = [];
@@ -462,11 +482,12 @@ export async function resolveOpen(items) {
 
 async function saveFacts(facts, userLines=[], session=null) {
   const out = [];
-  const said = squash(userLines.join('\n'));
+  const said = squash(userLines.filter(s=>!quotedExample(s)).join('\n'));
   for (const f of facts.slice(0, 8)) {
     // 能在用户原话里一字不差找到依据的，直接生效；找不到原话（模型推测的）只当线索，等别的对话再证实
     const quote = String(f.quote ?? '').trim();
     const backed = quote.length >= 2 && said.includes(squash(quote));
+    if (!backed && userLines.some(quotedExample)) continue;
     const where = '会话 ' + (session?.id || '未记录');
     const source = backed ? where + ' · 自动提炼，原话已核对' : where + ' · 自动提炼，待核实';
     const evidence = backed ? quote.slice(0, 500) : userLines.join('\n').slice(-4000);
@@ -484,7 +505,7 @@ export function ruleFacts(text) {
   // 规则是直接从用户原话里抠出来的，原话就是依据
   // “我是……”容易误抓（“我是想问”），只当线索，不带原话
   const add = (content, category, importance = 3, sure = true) => out.push({ content, category, importance, ...(sure && { quote: s }) });
-  for (const line of String(text).split(/[\n。！!？?；;]/)) {
+  for (const line of String(text).split('\n').filter(s=>!quotedExample(s)).join('\n').split(/[\n。！!？?；;]/)) {
     s = line.trim();
     let m;
     if ((m = s.match(/我(?:叫|的名字是)\s*([一-龥A-Za-z]{1,12})/))) add(`用户叫${m[1]}`, 'profile', 5);

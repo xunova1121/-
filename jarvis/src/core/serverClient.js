@@ -516,7 +516,7 @@ export async function followTask(client, id, { onEvent, signal, after = 0, retry
    * @param {{ sessionId: string, userText: string, images?: Array<{ mime: string, data: string }>, emit: (e: object) => void, signal?: AbortSignal, onFile?: (path: string) => void, onStarted?: (task: { id: string }) => void, taskId?: string }} o
    * @returns {Promise<{ text: string, toolCalls: number, steps: number }>}
    */
-  export async function runRemote(client, { sessionId, userText, submittedAt, images = [], voice = false, emit, signal, onFile, onStarted, taskId = null, agentId = null, agentForm = null, observation = {} }) {
+  export async function runRemote(client, { sessionId, userText, localPassages=[], submittedAt, images = [], voice = false, emit, signal, onFile, onStarted, taskId = null, agentId = null, agentForm = null, observation = {} }) {
     if(signal?.aborted)throw Object.assign(new Error('aborted'),{name:'AbortError'});
     const handleEvent = (ev) => {
       if (ev.type === 'file') {
@@ -532,7 +532,7 @@ export async function followTask(client, id, { onEvent, signal, after = 0, retry
       if (end.status === 'stopped') throw Object.assign(new Error('aborted'), { name: 'AbortError', completedAt });
       return { text: end.text ?? '', toolCalls: end.toolCalls ?? 0, steps: 1, ...(Array.isArray(end.fileDelivery?.files) && end.fileDelivery.files.length && { fileDelivery: end.fileDelivery }), ...(Number.isFinite(completedAt) && { completedAt }), ...(end.timing && { timing: end.timing }) };
     };
-    const body = { sessionId, text: userText, ...(submittedAt && { submittedAt }), ...(images.length && { images }), ...(voice && { voice: true }), ...(agentId && { agentId }), ...(agentId && agentForm && { agentForm }) };
+    const body = { sessionId, text: userText, ...(localPassages.length && {localPassages}), ...(submittedAt && { submittedAt }), ...(images.length && { images }), ...(voice && { voice: true }), ...(agentId && { agentId }), ...(agentId && agentForm && { agentForm }) };
     let task = null;
     let after = 0;
     let startedNotified = false;

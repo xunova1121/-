@@ -707,8 +707,15 @@ export function createTools(ctx) {
       name: 'preview',
       description: '在界面右侧打开工作区里的网页（.html，同目录引用的 css / js 会自动内联）或文档进行预览。写完网页后调用，让用户直接看到效果。',
       input_schema: S({ path: str('文件路径') }, ['path']),
-      run: async ({ path }) => {
+      run: async ({ path }, { checkpoint, signal } = {}) => {
         if (!(await ws.exists(path))) throw new Error(`找不到文件：${path}`);
+        if (/\.html?$/i.test(path)) {
+          const blob = await ws.readBlob(path);
+          if (!blob?.size || !(await blob.slice(0, 65536).text()).trim()) throw new Error('网页文件为空或未读到有效内容');
+          signal?.throwIfAborted();
+          // 真正读取到内容与执行代码测试分别记录，不以预览代替运行。
+          await checkpoint?.({type:'artifact_validation', path, validation:{format:'html',readback:'passed',structure:'not_checked',render:'not_checked'}});
+        }
         ctx.onPreview?.(ws.normalize(path));
         return `已在预览区打开 ${path}。这是预览入口，不代表已经运行或通过项目测试；有测试命令时仍需执行。`;
       }

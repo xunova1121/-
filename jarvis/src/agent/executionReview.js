@@ -1,3 +1,4 @@
+import { acceptanceSteps } from './acceptanceSteps.js';
 import { presentationAnswerIssues } from './presentationReceipt.js';
 import { posterAnswerIssues, linkLabelIssues } from './posterRouting.js';
 import { visualSceneAnswerIssues } from './visualSceneRouting.js';
@@ -31,7 +32,7 @@ export function createExecutionReview(goal = '', { visual = false, history = [],
   let audit = createNumericAudit(request, { history, images });
   const currentContract = () => {
     const contract = taskContract(request);
-    if (audit.plan.inherit && !contract.coding && !contract.formats.length) contract.calculation = true;
+    if (audit.plan.inherit && !contract.coding && (!contract.formats.length || audit.plan.kind==='settle')) contract.calculation = true;
     return contract;
   };
   const receipts = [];
@@ -39,10 +40,15 @@ export function createExecutionReview(goal = '', { visual = false, history = [],
   const visualEvidence = createVisualEvidence(visual || /截图|识图|OCR|看图|图片识字/.test(goal), { requireRecheck: IMAGE_RECHECK.test(goal) });
   let visualIssue = '';
   let declinedTool = '';
-  const toolBlock = (toolName) => blockedAfterDenial(request, declinedTool, toolName);
+  const toolBlock = (toolName) => {
+    if(/先别发|暂不发|不要发送|先不发|不要发布|只存草稿|只保存草稿/.test(request) &&
+      /(?:^|_)(?:send|publish|post_message|share|deploy)(?:_|$)/i.test(toolName))return '用户要求保留草稿，不能发送或发布。';
+    return blockedAfterDenial(request, declinedTool, toolName);
+  };
   const files = new Map();
   const projectScopes = new Map(); // 每轮至多32个已实际读取/写入的package.json项目边界。
   const artifacts = new Map();
+  const workbookProofs = new WeakMap();
   const reads = new Map(); // 文件路径 → 验过可用之后又读了几次（最多 32 个文件）
   let version = 0;
   let repositoryChanged = false;
@@ -183,12 +189,15 @@ export function createExecutionReview(goal = '', { visual = false, history = [],
   const artifact = (event, at = sequence + 1) => {
     if (!event || typeof event.path !== 'string') return;
     const data = event.validation ?? {};
+    if(data.format==='html' && data.readback==='passed' && !data.errors && files.has(event.path))
+      files.get(event.path).verified=true;
     artifacts.set(event.path.slice(0, 400), {
       path: event.path.slice(0, 400),
       format: String(data.format || '').slice(0, 8),
       ...(['poster', 'visual_demo'].includes(data.kind) && { kind: data.kind }),
       ...(data.wordCount && { wordCount: { count: data.wordCount.count, min: data.wordCount.min, max: data.wordCount.max, passed: data.wordCount.passed === true } }),
       readback: data.readback,
+      ...(data.workbook && { totals: data.workbook.totals }),
       structure: data.structure,
       render: data.render,
       ...(data.designHash && { designHash: String(data.designHash).slice(0, 90) }),
@@ -207,6 +216,7 @@ export function createExecutionReview(goal = '', { visual = false, history = [],
       previousStyle: event.previousStyle ?? artifacts.get(event.path.slice(0, 400))?.previousStyle ?? null,
       at
     });
+    if (data.workbook) workbookProofs.set(artifacts.get(event.path.slice(0, 400)), data.workbook);
     if (artifacts.size > 16) artifacts.delete(artifacts.keys().next().value);
   };
   /** 文件已经验过：能读回、生成器没报错，之后也没被改过 */
@@ -256,7 +266,7 @@ export function createExecutionReview(goal = '', { visual = false, history = [],
     const pending = [...files.values()].filter((file) => !file.verified && (file.workspaceId || codeFiles.includes(file))).map((file) => file.path);
     const codeFailures = [...latest.values()].filter(receipt => receipt.tool === 'code_run' && unresolved(receipt));
     const media = mediaDelivery(request, current);
-    return {
+    const result={
       media,
       sourceLedger: sourceEvidence.list(),
       pendingFormats: draftPending ? [] : taskContract(request).formats.filter(
@@ -298,6 +308,8 @@ export function createExecutionReview(goal = '', { visual = false, history = [],
       codeExecution: !codeFiles.length ? 'not_required' : ran ? 'executed_scope_needs_review' : 'not_run',
       note: '回执不是完整需求验收；运行任意代码、打开预览不等于所有交付文件测试通过。'
     };
+    result.acceptanceSteps=acceptanceSteps(result);
+    return result;
   };
   const guidance = () => {
     const result = report();
@@ -338,7 +350,7 @@ export function createExecutionReview(goal = '', { visual = false, history = [],
     run: async () => JSON.stringify(report())
   };
   // 最后生成 / 修改的那份 Office 文件（核对“字大点、不要横线”这类改动用）
-  const lastDocument = () => [...artifacts.values()].filter((item) => /^(?:docx|pptx|xlsx)$/.test(item.format)).sort((a, b) => a.at - b.at).at(-1) ?? null;
+  const lastDocument = (format) => [...artifacts.values()].filter((item) => format?item.format===format:/^(?:docx|pptx|xlsx)$/.test(item.format)).sort((a, b) => a.at - b.at).at(-1) ?? null;
   const checkAnswer = (text, now) => {
     selectedNews = new Set((String(text).match(/https?:\/\/[^\s)）\]，。]+/g) || []).filter(url => newsOriginals.has(url)));
     answerIssues = [...answerConstraintIssues(request, text, now), ...priceComparisonIssues(request, text), ...presentationAnswerIssues(request, text, lastDocument())];
@@ -360,7 +372,8 @@ export function createExecutionReview(goal = '', { visual = false, history = [],
     visualIssue = visualEvidence.issue(text);
     sourceIssue = sourceAnswerIssue(request, text, [...candidateSources]) || newsOriginalIssue();
     const result = report();
-    const auditIssue = audit.check(text, result.contract, result.calculation);
+    const workbook = lastDocument('xlsx');
+    const auditIssue = audit.check(text, result.contract, result.calculation, workbook && !workbook.stale ? workbookProofs.get(workbook) : null);
     if (auditIssue) answerIssues.push(auditIssue);
     calculationIssue = result.calculation === 'failed' ? '关键verify_numbers校验失败，修正输入重算；不能核验时必须明确校验失败、请人工复核' : result.contract.calculation && result.calculation === 'not_checked' ? '关键计算尚无工具校验，请先调用verify_numbers核对，不能用心算冒充工具结果' : '';
     return [...answerIssues, ...styleProblems, ...(visualIssue ? [visualIssue] : []), ...(sourceIssue ? [sourceIssue] : []), ...(calculationIssue ? [calculationIssue] : [])];

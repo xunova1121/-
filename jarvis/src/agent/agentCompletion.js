@@ -1,3 +1,4 @@
+import { learningRecord } from './acceptanceSteps.js';
 import { missingDeliveries } from './finalDelivery.js';
 import { reviewOutcome } from './reviewOutcome.js';
 import * as memory from './memory.js';
@@ -69,6 +70,9 @@ export async function finishAgentRun({
     emit({ type: 'text', delta: blank });
   }
   const acceptance = { ...review.report(), ...reviewOutcome(review.report(), { interrupted: retrievalStopped && !quickStop, nativeSearchCalls, answer: finalText }) };
+  const checks=learningRecord(acceptance);
+  if(checks.length) acceptance.checkHistory=checks;
+  if(acceptance.outcome==='partial') delete acceptance.numericMemory;
   const delivery = missingDeliveries(finalText, acceptance);
   if (delivery) {
     finalText += delivery;
@@ -90,7 +94,7 @@ export async function finishAgentRun({
   const hitLimit = step >= limit || retrievalStopped;
   if (quiet) {
     /* 分身做的子任务不单独计入任务记录 */
-  } else if (toolCount && !hitLimit && lastToolOk && failCount === 0 && !unmet) {
+  } else if (toolCount && acceptance.outcome!=='partial' && !hitLimit && lastToolOk && failCount === 0 && !unmet) {
     await memory.noteTask(`完成任务：${userText.slice(0, 40)}（调用工具 ${toolCount} 次${failCount ? `，其中 ${failCount} 次失败后已改正` : ''}）`);
   } else if (toolCount) {
     await memory.noteIssue(

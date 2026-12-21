@@ -505,7 +505,7 @@ export function createServerMode({ dataDir, password, maxRunning = 2, runner: in
       json(res, 200, await scheduler.upsert({ title: body.title, prompt: body.prompt, unattended: false, ...(typeof body.agentId === 'string' && { agentId: body.agentId }), ...timing })); return true;
     }
     if (pathname === '/api/tasks' && req.method === 'POST') {
-      const { sessionId = null, text, images, voice, submittedAt, requestId, evaluationId, agentId = null, agentForm = null } = await readJson(req, IMPORT_LIMIT); // 可能带图片，放宽大小
+      const { sessionId = null, text, images, localPassages, voice, submittedAt, requestId, evaluationId, agentId = null, agentForm = null } = await readJson(req, IMPORT_LIMIT); // 可能带图片，放宽大小
       let forcedEvaluationId = evaluationId ?? null;
       if (principal.role === 'evaluation') {
         const existing = sessionId ? await sessions.get(sessionId) : null;
@@ -513,7 +513,7 @@ export function createServerMode({ dataDir, password, maxRunning = 2, runner: in
         forcedEvaluationId = existing && !evaluationId ? existing.evaluationId : security.evaluationScope(principal, evaluationId);
       }
       if (principal.role === 'evaluation' && security.remaining(principal.id) < 1) { json(res, 429, { error: '评测令牌今日模型与搜索调用次数已达上限', code: 'EVAL_QUOTA' }); return true; }
-      const started = await runner.start({ sessionId, text, images, submittedAt, voice: voice === true, requestId:requestId??null, evaluationId: forcedEvaluationId, agentId, agentForm, ...(principal.role === 'evaluation' && { evaluationAuthorization: { id: principal.id } }) });
+      const started = await runner.start({ sessionId, text, images, localPassages, submittedAt, voice: voice === true, requestId:requestId??null, evaluationId: forcedEvaluationId, agentId, agentForm, ...(principal.role === 'evaluation' && { evaluationAuthorization: { id: principal.id } }) });
       const wantsSse = url.searchParams.get('stream') === '1' && /text\/event-stream/i.test(String(req.headers.accept || '')) && !started.joined && !started.duplicate;
       if (wantsSse) streamEvents(req, res, started.id, 0, false, started);
       else json(res, 200, started);

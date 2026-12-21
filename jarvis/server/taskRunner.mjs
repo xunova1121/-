@@ -32,6 +32,9 @@ import { renderOffice } from './officeRender.mjs';
 import { createTaskTiming } from '../shared/taskTiming.js';
 import { createDiagnosticsLog } from '../shared/diagnosticsLog.js';
 import { hedgeFor } from '../src/agent/hedgedRequest.js';
+import { appendReplay,replayAfter } from './taskReplay.mjs';
+import { operationStart } from './recoveryGuard.mjs';
+import { passages } from '../shared/knowledgePassage.js';
 import { createHash } from 'node:crypto';
 import { createDocumentReviewer } from '../src/llm/documentReviewer.js';
 import { checkpointEvent, checkpointNeedsReview, checkpointRecoveryText, isReadOnlyTool } from '../shared/taskCheckpoint.js';
@@ -54,7 +57,7 @@ import { withoutCodeCredentials } from './gitHosting.mjs';
 import dns from 'node:dns/promises';
 import { assertPublicDns } from './publicFetchDns.mjs';
 import { resolveAgentTurn, sanitizeAgentForm } from '../src/agent/agentTurn.js';
-import { runWorkflow } from '../src/agent/workflowRun.js';
+import { runWorkflow, RESUME_RE } from '../src/agent/workflowRun.js';
 import { ALL_BUILTIN_AGENTS as BUILTIN_AGENTS } from '../src/agent/agentProfileBuiltins.js';
 import { profileId } from '../src/agent/agentProfileValidation.js';
 import { runAgent } from '../src/agent/agent.js';
@@ -89,8 +92,6 @@ export const AFTER_IDLE_MS = 20_000;
 const AFTER_IDLE_MAX_MS = 3 * 60_000;
 /** 做完的任务在内存里留多久（之后只在对话记录里） */
 const KEEP_DONE_MS = 2 * 3600_000;
-/** 一个任务最多记这么多条进度事件（文字是一小段一小段来的，超了就把旧的文字段合并） */
-const MAX_EVENTS = 3000;
 
 /** 做到一半时先存进对话的半截回答结尾的标记；做完会换成完整回答 */
 export const DRAFT_MARK = '（还在做，做完会更新这里）';
@@ -222,6 +223,10 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
   // 最近 30 次任务的诊断摘要（只记白名单字段，不记对话内容和密钥），设置里可导出（2026-12-02）
   const diagnostics = createDiagnosticsLog({ now });
   function record(task, e) {
+    if(e.type==='state'){
+      if(task.lastState===e.value) return;
+      task.lastState=e.value;
+    }
     diagnostics.event(task.id, e);
     if (e.type === 'conversation_title' && !task.suggestedTitle) task.suggestedTitle = e.title;
     task.timing?.event(e);
@@ -238,21 +243,9 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
       }
     }
     if (ev.type === 'tool_end') ev.output = clip(ev.output, 4000);
-    task.events.push(ev);
-    if (task.events.length > MAX_EVENTS) compact(task);
+    appendReplay(task,ev);
     for (const fn of task.listeners) { try { fn(ev); } catch { /* 某个连接写不进去：不影响任务 */ } }
   }
-  // 事件太多时：把最前面一半里连续的文字段并成一条（序号保留最后那条的），进度卡片照样能重建
-  function compact(task) {
-    const half = task.events.splice(0, Math.floor(task.events.length / 2));
-    const merged = [];
-    for (const ev of half) {
-      const last = merged.at(-1);
-      if (ev.type === 'text' && last?.type === 'text') { last.delta += ev.delta; last.seq = ev.seq; } else merged.push({ ...ev });
-    }
-    task.events.unshift(...merged);
-  }
-
   /**
    * 检查点落盘：每个工具开始、结束都会记一笔，每次都把整段对话重写一遍太浪费。
    * 合并成最多每秒写一次；只有“要动手改东西”的工具开始前立刻写（服务器这时重启，恢复时要知道它可能做了一半）。
@@ -443,8 +436,8 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
       // 智能体配置里写了步骤：按工作流逐步执行（每步仍走 runAgent，见 workflowRun.js）
       const r = await (agent?.profile?.steps?.length ? runWorkflow : runAgent)({
         adapter, model, fallbacks, lookupPreferences: () => taskLookup.preferences(), lookupModel: createLookupModel(cfg, value => { const picked = makeAdapter(value); return { ...picked, adapter: evaluationAdapter(picked.adapter) }; }), lookupAnswerModel: createLookupAnswerModel(cfg, value => { const picked = makeAdapter(value); return { ...picked, adapter: evaluationAdapter(picked.adapter) }; }), maxSteps: policy.maxSteps, maxTotalSteps: policy.maxTotalSteps, codeWork, ...sight(cfg, task), hedgeMs: cfg.hedgeBackup === false ? 0 : hedgeFor(effortFor(kind, task.text, cfg)), modelNote: modelNote(cfg, { provider: route.cfg.provider, model }),
-        history: unsummarized(history, session.summary).map(({ role, content, numericMemory }) => ({ role, content, ...(numericMemory && { numericMemory }) })),
-        userText: task.resumeFrom ? task.text+'\n\n'+checkpointRecoveryText(task.resumeFrom) : task.text, requirementText: taskIntent.requirementText, taskIntent, capabilityRoutes, images: task.images, agent,
+        history: unsummarized(history, session.summary).map(({ role, content, numericMemory,checkHistory }) => ({ role, content, ...(checkHistory && {checkHistory}), ...(numericMemory && { numericMemory }) })),
+        userText: task.resumeFrom && !agent?.profile?.steps?.length ? task.text+'\n\n'+checkpointRecoveryText(task.resumeFrom) : task.text, requirementText: taskIntent.requirementText, taskIntent, capabilityRoutes, images: task.images, agent,
         // 日常闲聊少想一点（首字更快）；要查证、分析、算结果的不省
         effort: effortFor(kind, task.text, cfg),
         // 语音对话：口语短答；“你好 / 谢谢”这类寒暄不带工具，回得快
@@ -454,12 +447,14 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
         sessionId: session.id, summary: session.summary ?? null,
         requirements: collectRequirements(session.messages, session.requirements),
         inbox: task.inbox,
+        localPassages:task.localPassages,
         checkpoint: async event => {
+          event=operationStart(event,task.resumeFrom);
           task.checkpoint=checkpointEvent(task.checkpoint,event,now());
           await saveCheckpoint(task, event.type==='tool_start'&&!isReadOnlyTool(event.name));
         },
         signal: task.ctrl.signal,
-        tools,
+        tools:task.parallelChat?[]:tools,
         // 服务器上没人能点“确认”：需要确认的操作（删除、覆盖等）一律不做，模型会在回答里说明。
         // 例外：用户这句话里明说了要安装技能，就当已经确认（见 serverApproves）
         approve: async (ask) => serverApproves(ask, task.text),
@@ -510,7 +505,7 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
     clearTimeout(task.codeDeadline);
     const timing = task.timing.finish();
     const completedAt = now();
-    const extra = { ...(task.files.size && taskFileDelivery(task)), ...(task.sports && { sports: task.sports }), ...(task.markets?.length && { markets: task.markets }), ...(task.failedSteps?.length && { failures: task.failedSteps }), timing, ...(task.review?.numericMemory && { numericMemory: task.review.numericMemory }), ...(task.review?.outcome && { review: { outcome: task.review.outcome, issueCount: task.review.warnings?.length || 0 } }), ...(usedTools.length && { tools: [...new Set(usedTools)] }), ...(task.files.size && { files: [...task.files].slice(-12) }) };
+    const extra = { ...(task.files.size && taskFileDelivery(task)), ...(task.sports && { sports: task.sports }), ...(task.markets?.length && { markets: task.markets }), ...(task.failedSteps?.length && { failures: task.failedSteps }), timing, ...(task.review?.checkHistory && {checkHistory:task.review.checkHistory}), ...(task.review?.numericMemory && { numericMemory: task.review.numericMemory }), ...(task.review?.outcome && { review: { outcome: task.review.outcome, issueCount: task.review.warnings?.length || 0 } }), ...(usedTools.length && { tools: [...new Set(usedTools)] }), ...(task.files.size && { files: [...task.files].slice(-12) }) };
     clearTimeout(task.draftTimer);
     clearTimeout(task.checkpointTimer); task.checkpointTimer = null; // 下面一起写最终的检查点
     evidence.flush().catch(() => {});
@@ -541,7 +536,7 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
       record(task, { type: 'task_state', status: task.status, completedAt, timing, ...(next && { followupTaskId: next.id }), ...(task.review?.outcome && { outcome: task.review.outcome }), ...(error && { error, errorKind: errorType }), ...(task.status === 'done' && { text, toolCalls, ...(task.files.size && taskFileDelivery(task)) }), files: [...task.files] });
       console.log(`[任务耗时] ${task.id} ${JSON.stringify(timing)}`);
       task.listeners.clear();
-      task.images = [];
+      task.images = []; task.localPassages=[];
     };
     // 重新读出来再改（期间用户可能又说了话、改了标题）：去掉半截回答，换成完整的
     await editSession(task.sessionId, async (fresh) => {
@@ -554,6 +549,10 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
       fresh.updatedAt = now();
       task.checkpoint = checkpointEvent(task.checkpoint, { type: 'task_state', status, error }, now());
       // 已确认的补充与最终回答一次存入同一会话。写盘期间观察者仍能订阅原任务。
+      if(status==='done' && task.review?.outcome==='partial') {
+        task.checkpoint.acceptance='partial';
+        task.checkpoint.gaps=[...(task.review.acceptanceSteps||[]).filter(s=>s.status!=='verified').map(s=>s.id),task.review.auditIssue,...(task.review.warnings||[])].filter(Boolean).slice(0,6).map(x=>String(x).slice(0,240));
+      }
       if (status === 'done' && task.inbox.length) {
         next = newTask(task.sessionId, task.inbox.join('\n'), {
           evaluationId: task.evaluationId, evaluationAuthorization: task.evaluationAuthorization
@@ -584,7 +583,7 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
   async function afterTask(task, text) {
     const cfg = serverModelConfig(withoutCodeCredentials(await getConfig()));
     const llm = helper(cfg, 'write');
-    if (!task.evaluationId && cfg.autoMemory !== false) {
+    if (!task.evaluationId && task.review?.outcome!=='partial' && cfg.autoMemory !== false) {
       memory.configureMemory({ llm, embedder: createEmbedder(cfg, { direct: true }) });
       const s = await sessions.get(task.sessionId);
       await memory.reflect([{ role: 'user', content: task.text }, ...task.notes.map((t) => ({ role: 'user', content: t })), { role: 'assistant', content: text }], { session: s && { id: s.id, title: s.title } });
@@ -617,6 +616,12 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
       const eligible = t => t.status === 'queued' && (!userAccess || !activeUsers.has(t.userId));
       let index = userAccess ? waiting.findIndex(t => eligible(t) && t.userId !== lastUser) : -1;
       if (index < 0) index = waiting.findIndex(eligible);
+      // 无其他用户等待时只让独立闲聊使用余量，不并发执行同一用户的写操作。
+      if(index<0 && userAccess){
+        index=waiting.findIndex(t=>t.status==='queued' && t.simpleChat && !t.inbox.length &&
+          ![...tasks.values()].some(o=>o.userId===t.userId && o.status==='running' && (o.sessionId===t.sessionId || o.parallelChat)));
+        if(index>=0) waiting[index].parallelChat=true;
+      }
       if (index < 0) break;
       const [task] = waiting.splice(index, 1);
       lastUser = task.userId;
@@ -630,7 +635,7 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
 
   const api = {
     /** @returns {Promise<{ id: string, sessionId: string }>} */
-    async start({ sessionId = null, text, images = [], voice = false, submittedAt, requestId = null, targetTaskId = null, evaluationId = null, evaluationAuthorization = null, agentId = null, agentForm = null }) {
+    async start({ sessionId = null, text, localPassages=[], images = [], voice = false, submittedAt, requestId = null, targetTaskId = null, evaluationId = null, evaluationAuthorization = null, agentId = null, agentForm = null }) {
       text = String(text ?? '').trim();
       if (!text) throw Object.assign(new Error('任务内容是空的'),{status:400});
       if (text.length>20000) throw Object.assign(new Error('任务内容太长'),{status:400});
@@ -645,7 +650,8 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
       const arrivedDuringTask = visible(target) && target.sessionId === sessionId && ['running', 'queued'].includes(target.status) && !target.ctrl.signal.aborted;
       await recover();
       if (userAccess && !userAccess.active(userAccess.current())) throw Object.assign(new Error('该用户已停用'), { status: 403 });
-      const hash=createHash('sha256').update(JSON.stringify([text,images,Boolean(voice),targetTaskId,evaluationId,...(agentId?[agentId,agentForm]:[])])).digest('hex');
+      localPassages=evaluationId?[]:passages(text,localPassages);
+      const hash=createHash('sha256').update(JSON.stringify([text,images,...localPassages,Boolean(voice),targetTaskId,evaluationId,...(agentId?[agentId,agentForm]:[])])).digest('hex');
       const id=sessionId||(requestId?'c_'+createHash('sha256').update(requestId).digest('hex').slice(0,30):sessions.create().id);
       const result=await editSession(id,async session=>{
         session??={...sessions.create(),id};
@@ -662,10 +668,11 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
           return {...prior.result,duplicate:true};
         }
         const busy=[...tasks.values()].find(t=>visible(t)&&t.sessionId===id&&['queued','running'].includes(t.status)&&!(t.status==='queued'&&t.ctrl.signal.aborted));
+        if(busy && localPassages.length) throw Object.assign(new Error('当前任务仍在执行，本机资料请在本轮结束后引用'),{status:409});
         const handedOver = arrivedDuringTask && target.status === 'done' && (busy ? busy.id === target.followupTaskId : !target.followupTaskId);
         if(targetTaskId&&busy?.id!==targetTaskId&&!handedOver)throw Object.assign(new Error('原任务已结束或中断，补充未执行；请作为新任务发送'),{status:409});
         const previous=session.taskCheckpoint;
-        const incomplete=previous&&(['running','queued','interrupted','needs_review','error'].includes(previous.status) || previous.status==='stopped'&&previous.codeTaskId&&/^(继续|恢复|接着)/.test(text));
+        const incomplete=previous&&(previous.acceptance==='partial' || ['running','queued','interrupted','needs_review','error'].includes(previous.status) || previous.status==='stopped'&&previous.codeTaskId&&/^(继续|恢复|接着)/.test(text));
         if(!busy&&incomplete){
           const key=previous.taskId||createHash('sha256').update(JSON.stringify([previous.text,previous.createdAt])).digest('hex');
           const archive=session.recoveryCheckpoints||[];const {evidence:_,...kept}=previous; // 旧版检查点里带着网页正文：归档时去掉，只留最近 5 次
@@ -677,7 +684,18 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
         // 只有评测程序明确带了 evaluationId 的才按评测隔离；用户本人在评测会话里发的话照常读记忆（用户 2026-10-30：误进评测会话后“不知道我是谁”）
         if (!busy && userAccess && ([...tasks.values()].filter(t => visible(t) && ['queued','running'].includes(t.status)).length >= 20 || tasks.size >= 1000)) throw Object.assign(new Error('任务过多，请等待已有任务完成'), { status: 429 });
         const task = busy || newTask(id, text, { images, voice, evaluationId: evaluationId ? evaluationScope : null, evaluationAuthorization }, previous, evaluationScope);
-        if(!busy&&incomplete&&/^(继续|恢复|接着)/.test(text))task.resumeFrom=previous;
+        if (!busy && incomplete && (RESUME_RE.test(text) || /^(继续|恢复|接着)(?:核对|做|处理|补齐|上次|之前|未完成|吧|[。！!\s]|$)/.test(text))) {
+          task.resumeFrom=previous;
+          task.checkpoint.text=previous.text;
+          task.checkpoint.steps=(previous.steps||[]).slice(-64);
+          task.checkpoint.files=(previous.files||[]).slice(-32);
+          task.checkpoint.notes=(previous.notes||[]).slice(-8);
+          task.checkpoint.inFlight=(previous.inFlight||[]).slice(-12).map(item=>({...item,id:'previous:'+String(item.id).slice(-80)}));
+        }
+        if(!busy){
+          task.localPassages=localPassages;
+          task.simpleChat=!session.agentId && !task.evaluationId && !task.resumeFrom && !images.length && !localPassages.length && /^(你好|嗨|早上好|谢谢|晚安|在吗|下午好|晚上好)[！!。?？]*$/.test(text);
+        }
         const nextCheckpoint=busy?checkpointEvent(task.checkpoint,{type:'user_note',text},now()):task.checkpoint;
         session.taskCheckpoint=nextCheckpoint;
         const answer={id:task.id,sessionId:id,...(busy&&{joined:true})};
@@ -700,7 +718,7 @@ export function createTaskRunner({ getConfig, maxRunning = 1, maxSteps = 28, idl
     diagnostics: () => diagnostics.snapshot(),
     /** 全部用户正在做或排队的任务数（只给服务器自身用：自动更新据此等任务做完再重启，不返回任何内容） */
     activeCount() { return [...tasks.values()].filter((t) => t.status === 'running' || t.status === 'queued').length; },
-    events(id, after = 0) { const t = tasks.get(id); return visible(t) ? t.events.filter(e => e.seq > after) : null; },
+    events(id, after = 0) { const t = tasks.get(id); return visible(t) ? replayAfter(t,after) : null; },
     subscribe(id, fn) {
       const t = tasks.get(id);
       if (!visible(t) || t.status === 'done' || t.status === 'error' || t.status === 'stopped') return null;

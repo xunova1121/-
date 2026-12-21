@@ -18,13 +18,14 @@ export function checkpointEvent(previous = {}, event, at = Date.now()) {
     next.artifacts = [...(previous.artifacts || []).filter(record => record.path !== item.path), item].slice(-16);
   } else if (event.type === 'tool_start') {
     next.inFlight = next.inFlight.filter(x=>x.id!==event.id);
-    next.inFlight.push({id:event.id,name:event.name,...(typeof event.args?.path==='string'&&{path:event.args.path}),at});
+    next.inFlight.push({id:event.id,...(event.operation && {operation:event.operation}),name:event.name,...(typeof event.args?.path==='string'&&{path:event.args.path}),at});
   } else if (event.type === 'tool_end') {
+    const started=next.inFlight.find(x=>x.id===event.id);
     next.inFlight = next.inFlight.filter(x=>x.id!==event.id);
     // 图像候选数字只留本轮，不从工具摘要再次写入恢复检查点。
     const visual = event.name === 'read_image_text' || event.name === 'inspect_image';
     const summary = event.name === 'phone_action' ? '手机动作已结束；恢复前重新读取屏幕，不能重放旧点击或输入。' : visual ? (event.ok ? '图像识别调用成功，内容未核实；恢复时重新读取原图，不从摘要猜读数。' : '图像识别调用失败。') : String(event.output || '').slice(0, 500);
-    next.steps.push({id:event.id,name:event.name,ok:Boolean(event.ok),at,summary});
+    next.steps.push({id:event.id,...(started?.operation && {operation:started.operation}),name:event.name,ok:Boolean(event.ok),at,summary});
   } else if (event.type === 'file' && !next.files.includes(event.path)) next.files.push(event.path);
   else if (event.type === 'plan') next.plan = event.steps;
   else if (event.type === 'user_note') next.notes = [...(previous.notes || []),String(event.text)];
@@ -41,6 +42,7 @@ export function checkpointRecoveryText(rec = {}) {
   const uncertain = (rec.inFlight || []).map(x=>`${x.name}${x.path ? ' '+x.path : ''}`);
   return [
     '恢复任务时先核对证据，不要从头重做；已成功的外部操作不要重复执行。',
+    rec.gaps?.length ? '未完成的验收项，只补这些缺口：'+rec.gaps.join('；') : '',
     '用户原始要求：\n'+String(rec.text || ''),
     rec.notes?.length ? '后续补充要求：\n'+rec.notes.join('\n') : '',
     complete.length ? '已成功步骤（需核对文件/结果）：\n'+complete.join('\n') : '',

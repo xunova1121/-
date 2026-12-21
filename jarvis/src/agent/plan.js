@@ -19,6 +19,7 @@ export const unfinished = (steps) => steps.filter((s) => s.status === 'todo' || 
 /** @param {(steps: Array<{ text: string, status: string }>) => void} onChange */
 export function createPlanTool(onChange = () => {}) {
   let steps = [];
+  let nextId=1;
   const tool = {
     name: 'update_plan',
     description: '任务清单：要 3 步以上才能做完的任务，先用它列出 3–8 个步骤（每步写成做完后能检查的结果），之后每开始 / 做完一步就再调用一次，把整份清单连同最新状态一起传进来。用户在界面上能看到清单和进度。简单问题、闲聊不要用。',
@@ -35,12 +36,16 @@ export function createPlanTool(onChange = () => {}) {
       additionalProperties: false
     },
     run: async ({ steps: next }) => {
-      steps = normalizePlan(next);
+      const old=steps.slice();
+      steps = normalizePlan(next).map(step=>{
+        const i=old.findIndex(item=>item.text===step.text);
+        return {...step,id:i<0?'step-'+nextId++:old.splice(i,1)[0].id};
+      });
       if (!steps.length) throw new Error('清单是空的：请给出 3–8 个步骤');
       onChange(steps);
       const done = steps.filter((s) => s.status === 'done').length;
       const left = unfinished(steps);
-      return `清单已更新（完成 ${done}/${steps.length}）${left.length ? `；接下来：${left[0].text}` : '；全部完成，可以对照用户的要求检查后给出最终回答'}`;
+      return `清单已更新（完成 ${done}/${steps.length}）${left.length ? `；接下来：${left[0].text}` : done<steps.length ? '；有步骤被跳过，请核对跳过原因和未满足的要求，不能当作已交付' : '；全部完成，可以对照用户的要求检查后给出最终回答'}`;
     }
   };
   return { tool, get steps() { return steps; } };

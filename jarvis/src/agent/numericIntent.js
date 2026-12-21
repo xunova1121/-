@@ -1,3 +1,4 @@
+import { slot } from './amountProof.js';
 // 不凭“你确定吗”切走原任务。仅沿连续、相关的追问回看，遇到别的话题就停。
 const DOUBT = /^(?:那|你|请|给我|麻烦|帮我|再|去|好好|重新|仔细|真的|到底|一下|确定|认真|[，,\s])*(?:对吗|确定吗?|核对|核实|复核|验算|查查?|查一下|算算?|看一看|看看|怎么可能|我真(?:的)?服了|不对|错了|算错了|是吗|真的假的)(?:一下|一遍|清楚|了吗|吧|啊|呀|呢|了|吗|[？！。!?\s])*$/;
 const TICKET = /快乐[八8]|双色球|彩票|这张票|中了多少|中奖|兑奖|对奖|开奖|选[六6]中|中没中|中(?:了)?多少钱|^中多少|中[一二三四五六七八九十\d]+个.{0,12}(?:元|块|多少)/;
@@ -32,7 +33,10 @@ export function numericPlan(text, history = [], images = 0) {
         const safe = Object.fromEntries(Object.entries(summary).filter(([key, n]) => /^[A-Za-z]{1,24}$/.test(key) && Number.isFinite(n)));
         if (Array.isArray(summary.rows) && summary.rows.length <= 12 && summary.rows.every(row => Array.isArray(row) && row.length === 2 && row.every(Number.isFinite))) safe.rows = summary.rows;
         if (Array.isArray(summary.counts) && summary.counts.every(Number.isSafeInteger)) safe.counts = summary.counts.slice(0,20);
-        proofs.push({ ...safe, action: summary.action });
+        const index = safe.objectIndex || slot(content);
+        if (!index || !proofs.some(p=>p.action===summary.action && p.objectIndex===index)) {
+          proofs.push({ ...safe, action: summary.action, ...(index && {objectIndex:index}) });
+        }
       }
       if (m.role === 'user' && related && !TOTAL.test(value) && !doubt) break;
     }
@@ -56,7 +60,7 @@ export function numericPlan(text, history = [], images = 0) {
 export function numericInstructions(plan) {
   if (!plan.active) return '';
   return [
-    !plan.evidence && '本轮按原始输入、单位和口径拆项；先取证、再调用verify_numbers，逐项比对后给结论。只缺关键输入时指出哪一项，勿要求用户给正确答案。',
+    !plan.evidence && '本轮按原始输入、单位和口径拆项；分别合计多张票据时每次用data.objectIndex标明原件序号（从1开始），重查沿用原件序号。先取证、再调用verify_numbers，逐项比对后给结论。只缺关键输入时指出哪一项，勿要求用户给正确答案。',
     '来源按本轮凭据区分官方正文、多方资料、单条线索、未取证。读过一个网页不表示其他事实已核实，用户材料单列，不能把旧回答当作原文。',
     plan.doubt && '用户在质疑上次结果。旧结论待核，重新读原始资料、独立计算，说明差异；不要仅道歉或顺着改口。',
     plan.evidence && '本轮需要重新获取来源。并行检索独立问题，用fetch_url读正文，分别核对依据，禁止引用旧回答作证。',

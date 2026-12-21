@@ -1,3 +1,4 @@
+import { workbookProof } from './workbookProof.js';
 import { refreshWordToc } from './wordTableOfContents.js';
 import { documentLinePreferences, stripDocumentLines } from './documentLineRules.js';
 import * as ws from './workspace.js';
@@ -72,12 +73,26 @@ export async function deliverDocument(ctx, out, target, { progress, signal, chec
   const folder = saved.path.slice(0, separator + 1);
   const stem = saved.path.slice(separator + 1).replace(/\.[a-z0-9]+$/i, '');
   const reportPath = `${folder}文档检查/${stem}-${out.ext}.json`;
+  // 本轮内核对明细。回执中的逐行数值不写入文档检查报告。
+  let workbook;
+  if (out.ext === 'xlsx' && /合计|总计|共计|加起来|总金额|亏|赚|盈|收支|结算/.test(requirements)) {
+    try {
+      workbook = await workbookProof(await ws.readBlob(saved.path));
+    } catch (error) {
+      throwControl(error, signal);
+      validation.readback = 'failed';
+      validation.errors++;
+      validation.issueCount++;
+      validation.issues.push({ level: 'error', text: '无法重新打开已保存的表格，请核查工作区文件。' });
+    }
+  }
   const receipt = () =>
     checkpoint?.({
       type: 'artifact_validation',
       path: saved.path,
       validation: {
         format: validation.format,
+        ...(workbook && { workbook }),
         wordCount: validation.wordCount,
         structure: validation.structure,
         readback: validation.readback,

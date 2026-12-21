@@ -17,7 +17,7 @@ const REVIEW_TOOLS = new Set([...AGENT_FLOW_TOOLS, 'web_search', 'fetch_url', 'r
 /** 每段对话的工作流进度（做完的步骤和结果）：中途失败后回“继续”从失败那一步接着做 */
 const progressStore = collection('kv');
 const progressKey = (sessionId) => `workflow-progress:${sessionId}`;
-export const RESUME_RE = /^\s*(继续|确认继续|按此提纲继续|接着做|接着|重试|从失败的地方继续)\s*[。.!！]?\s*$/;
+export const RESUME_RE = /^\s*(继续吧?|确认继续|按此提纲继续|接着做|接着|恢复|重试|从失败的地方继续)\s*[。.!！]?\s*$/;
 
 /** 每种检查：返回问题说明，没有问题返回空 */
 export const STEP_CHECKS = {
@@ -88,7 +88,7 @@ export async function runWorkflow(options, { run = runAgent, lookup = getAgent }
     const prompt = stepPrompt({ workflow: profile.name, step, index, total: steps.length, userText: originalText, previous: previous.filter((p) => !p.skipped) });
     const once = (text) => run({ ...options,
       ...(step.review && { tools: (options.tools || []).filter(tool => REVIEW_TOOLS.has(tool.name)) }),
-      userText: text, requirementText: text,
+      userText: text, requirementText: text, knowledgeRequest: userText,
       agent: { profile: { ...stepProfile, steps: undefined, ...(step.review && { tools: [...new Set(['read_task_requirements', ...(stepProfile.tools?.length ? stepProfile.tools : [...REVIEW_TOOLS]).filter(name => REVIEW_TOOLS.has(name))])] }) }, note: agent.note }
     });
     let result;
@@ -101,12 +101,24 @@ export async function runWorkflow(options, { run = runAgent, lookup = getAgent }
     }
     toolCalls += result?.toolCalls || 0;
     const issue = STEP_CHECKS[step.check || 'none']?.(result?.text || '') || '';
-    if (issue) {
+    let unresolved='';
+    if (issue && result?.review?.outcome!=='partial') {
       emit({ type: 'text', delta: `\n\n> ${CHECK_NAMES[step.check]}发现问题，正在按问题修改这一步……\n\n` });
       result = await once(`${prompt}\n\n上一次的结果没有通过检查，请逐条改正后重新给出这一步的完整结果：\n${issue}\n\n上一次的结果：\n${clip(result?.text || '', 6000)}`);
       toolCalls += result?.toolCalls || 0;
       const still = STEP_CHECKS[step.check]?.(result?.text || '') || '';
+      unresolved=still;
       if (still) emit({ type: 'text', delta: `\n\n> 改了一次仍有问题，请人工核对：\n${still}\n` });
+    }
+    if (unresolved || result?.review?.outcome==='partial') {
+      const reason=clip(unresolved||result.review.warnings?.join('；')||result.text||'缺少验收结果',500);
+      const text='第 '+(index+1)+' 步「'+step.title+'」未通过，已暂停后续步骤。'+reason+(sessionId?' 回复“继续”从本步重试。':'');
+      const review={outcome:'partial',warnings:[reason],blockedStep:index+1};
+      await remember();
+      emit({type:'tool_end',name:'workflow_step',id:'workflow-'+index,ok:false,output:text,ms:Date.now()-startedAt});
+      emit({type:'task_review',review});
+      emit({type:'text',delta:'\n'+text});
+      return {text,review,toolCalls,steps:previous.length,workflow:true};
     }
     previous.push({ index, title: step.title, text: result?.text || '' });
     emit({ type: 'tool_end', id: `workflow-${index}`, name: 'workflow_step', ok: true, output: `第 ${index + 1}/${steps.length} 步「${step.title}」完成${step.check && step.check !== 'none' ? `，已做${CHECK_NAMES[step.check]}` : ''}`, ms: Date.now() - startedAt });

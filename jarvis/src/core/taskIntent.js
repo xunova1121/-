@@ -1,6 +1,7 @@
 /** 前后端共用任务判断。只读用户原话，不把助手的“已完成”或工具正文当新指令。 */
 import { workshopNewsInstruction } from './workshopNewsReference.js';
 import { isResponseRevision } from './responseRevision.js';
+import { numericRequest } from '../agent/numericIntent.js';
 import { isPhoneRequest } from '../../shared/phoneControl.js';
 const CODE = /代码|编程|函数|变量|bug\b|调试|脚本|编译|html|css|javascript|typescript|python|java\b|golang|rust\b|sql\b|正则|前端|后端|部署|docker|git\b|网页|网站|小程序|```/i;
 const SOURCE = /(?:^|\n)\s*(?:(?:async\s+)?function\s+\w+\s*\(|(?:const|let|var)\s+\w+\s*=|def\s+\w+\s*\(|(?:print|console\.log)\s*\(|(?:import|from)\s+[\w.]+\s+(?:import|as)|<(!doctype|html|svg)\b)/i;
@@ -11,7 +12,7 @@ const REASON = /调研|研究|分析|对比|比较|推理|证明|为什么|评�
 const WORK = /查|搜|天气|新闻|行情|股价|金价|汇率|比分|赛程|计算|换算|文件|文档|表格|笔记|备忘录|便笺|图片|画图|唱歌|歌曲|提醒|定时|记住|记下|保存|删除|移动|重命名|上传|下载|修改|创建|制作|生成|安排|整理|起名|取名/;
 const CANCEL = /^(?:先|暂时)?(?:不做了|不用做了|不要做了|取消(?:任务)?|停止|停下|算了)[吧。！!\s]*$/;
 const STATUS = /^(?:进度|好了吗|做好了吗|怎么样了|为什么停止|咋回事|怎么回事|又超时了|怎么又失败了)[？?。！!\s]*$/;
-const FOLLOW = /^(?:(?:继续|恢复|接着|重新做|重做|再做一版|改一下|再改一下|写一个吧|做一个吧|就是继续|还有那|还有呢|再来一个|换一个|再换一个)[吧呀呢。！!\s]*|(?:继续|接着|重新|重做|把它|把这个|将它|将这个|改成|换成)[\s\S]{0,100})$/;
+const FOLLOW = /^(?:(?:继续|恢复|接着|重新做|重做|再做一版|改一下|再改一下|写一个吧|做一个吧|就是继续|第[一二三四五六七八九0-9]+[张笔份]呢|这个没对，重新来|还有那|还有呢|再来一个|换一个|再换一个)[吧呀呢。？?！!\s]*|(?:继续|接着|重新|重做|把它|把这个|将它|将这个|改成|换成)[\s\S]{0,100})$/;
 
 export const isTaskFollowup = text => !isResponseRevision(text) && FOLLOW.test(String(text || '').trim());
 export const isTaskStatus = text => STATUS.test(String(text || '').trim());
@@ -29,7 +30,7 @@ export function classifyTaskText(text, { images = 0 } = {}) {
   if (isCodeRequest(value)) return 'code';
   if (WRITE.test(value) || DOCUMENT.test(value)) return 'write';
   if (/API|接口/i.test(value) && /收费|扣费|计费|价格|是什么|什么意思/.test(value)) return 'chat';
-  if (REASON.test(value) || value.length > 400) return 'reason';
+  if (numericRequest(value) || REASON.test(value) || value.length > 400) return 'reason';
   return 'chat';
 }
 

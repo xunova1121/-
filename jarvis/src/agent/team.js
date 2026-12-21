@@ -21,7 +21,7 @@ export const ROLES = {
   operator: { name: '操作员', duty: '操作电脑：整理文件、运行命令、打开应用、截屏', tools: /^(computer_|clipboard_|mcp_|read_file|write_file|list_files)/ },
   generalist: { name: '助理', duty: '处理不属于其他角色的事情', tools: /./ }
 };
-const ALWAYS = /^(get_current_time|remember|core_memory_update|get_local_metrics)$/;
+const ALWAYS = /^(verify_numbers|time_calc|reconcile_numbers|get_current_time|remember|core_memory_update|get_local_metrics)$/;
 const clip = (s, n) => (String(s).length > n ? `${String(s).slice(0, n)}…` : String(s));
 
 export const toolsFor = (role, tools) => tools.filter((t) => (ROLES[role] ?? ROLES.generalist).tools.test(t.name) || ALWAYS.test(t.name));
@@ -82,30 +82,40 @@ export async function runTeam({ adapter, model, history = [], userText, images =
     try {
       const j = parseJson(await llm({
         signal,
-        system: `你是团队的规划员，把用户的任务拆成按顺序执行的步骤，分配给合适的角色。保留相关原始要求及最新修正。只输出 JSON。\n\n${planningContext}`,
+        system: `你是团队的规划员，把用户的任务拆成按顺序执行的步骤，分配给合适的角色。保留相关原始要求及最新修正。有依赖关系的步骤用 dependsOn 标出依赖的前序编号（从1开始），独立步骤填空数组。只输出 JSON。\n\n${planningContext}`,
         prompt: `可用角色：\n${roleList}\n\n最近的对话：\n${history.slice(-4).map((m) => `${m.role === 'user' ? '用户' : '未央'}：${clip(m.content, 200)}`).join('\n') || '（无）'}\n\n任务：${task}\n\n输出 JSON：{"steps":[{"role":"角色 id","title":"这一步做什么（不超过 16 字）","detail":"给执行者的具体要求：要产出什么、存到哪里、注意什么"}]}。2-6 步；能一步完成的不要硬拆；最后一步的产出就是用户要的成品。`
       }));
       if (Array.isArray(j?.steps) && j.steps.length) {
-        steps = j.steps.slice(0, 6).map((s, i) => ({ id: i + 1, role: ROLES[s.role] ? s.role : 'generalist', title: clip(s.title || s.detail || `步骤 ${i + 1}`, 24), detail: String(s.detail || s.title || task) }));
+        steps = j.steps.slice(0, 6).map((s, i) => ({ id: i + 1, dependsOn: Array.isArray(s.dependsOn)?s.dependsOn.filter(n=>Number.isInteger(n)&&n>0&&n<=i).slice(0,6):[], role: ROLES[s.role] ? s.role : 'generalist', title: clip(s.title || s.detail || `步骤 ${i + 1}`, 24), detail: String(s.detail || s.title || task) }));
       }
     } catch (e) {
       if (e.name === 'AbortError') throw e;
     }
   }
-  steps ??= ruleBasedPlan(task);
+  // 仅对从用户原话顺序拆出的步骤单独验收。模型写的任务描述不传作用户授权。
+  const clauses = ruleBasedPlan(task);
+  steps ??= clauses;
   steps.forEach((s) => { s.roleName = ROLES[s.role].name; });
   emit({ type: 'team_plan', steps: steps.map((s) => ({ ...s })) });
 
   // ---------- 2. 逐步执行
   const results = [];
+  let auditStatus='skipped';
+  let concerns=[];
+  const describe = r=>clip(r.text,1800)+'\n步骤回执 '+JSON.stringify({outcome:r.outcome,files:r.files,sources:r.sources,issues:r.issues}).slice(0,1200);
   let toolCalls = 0;
-  const forward = (e) => { if (e.type !== 'text' && e.type !== 'sources' && !(e.type === 'state' && e.value === 'done')) emit(e); };
+  const forward = (e) => { if (e.type !== 'task_review' && e.type !== 'text' && e.type !== 'sources' && !(e.type === 'state' && e.value === 'done')) emit(e); };
   const doStep = async (s, index, extra = '') => {
+    const blocked=s.dependsOn?.filter(n=>results[n-1]?.outcome==='partial')||[];
+    if(blocked.length)throw new Error('前置步骤未通过：'+blocked.join('、'));
     emit({ type: 'team_step', index, status: 'running' });
-    const prior = results.filter(Boolean).map((r) => `【第 ${r.id} 步 · ${r.roleName}：${r.title}】\n${clip(r.text, 1500)}`).join('\n\n');
+    const prior = results.filter(Boolean).map((r) => `【第 ${r.id} 步 · ${r.roleName}：${r.title}】\n${describe(r)}`).join('\n\n');
     // 模型分工：工程师用编程模型、撰稿人用写作模型……（没配置时都用同一个模型）
     const m = pickModel?.(s.role) ?? { adapter, model };
+    const independent = clauses.length===steps.length && clauses.every((c,i)=>c.detail===steps[i].detail);
+    const scope = independent && !/不要|别发|禁止|不能|不许|先不|只存|仅限/.test(requirementText) ? s.detail : requirementText;
     const r = await run({
+      reviewText:scope,
       adapter: m.adapter, model: m.model, history, signal, approve, checkpoint, fallbacks:m.fallbacks || fallbacks, sessionId, summary: earlier, requirements: record, requirementText, // 原话不被团队生成的步骤覆盖
       images: index === 0 ? images : [],
       tools: toolsFor(s.role, tools),
@@ -113,22 +123,24 @@ export async function runTeam({ adapter, model, history = [], userText, images =
       emit: forward
     });
     toolCalls += r.toolCalls ?? 0;
-    return { id: s.id, role: s.role, roleName: s.roleName, title: s.title, text: r.text || '（完成）' };
+    return { id: s.id, role: s.role, roleName: s.roleName, title: s.title, text: r.text || '未取得步骤结果', outcome:r.review?.outcome || (r.text?'not_checked':'partial'),
+      files:r.review?.artifacts?.slice(0,6).map(a=>({path:a.path,readback:a.readback,errors:a.errors})),
+      sources:r.review?.candidateSources?.slice(0,4), issues:r.review?.warnings?.slice(0,3) };
   };
   for (const [i, s] of steps.entries()) {
     if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
     try {
       results[i] = await doStep(s, i);
-      emit({ type: 'team_step', index: i, status: 'done', note: results[i].text });
+      emit({ type: 'team_step', index: i, status: results[i].outcome==='partial'?'fail':'done', note: results[i].text });
     } catch (e) {
       if (e.name === 'AbortError') throw e;
-      results[i] = { id: s.id, role: s.role, roleName: s.roleName, title: s.title, text: `失败：${e.message}` };
+      results[i] = { id: s.id, role: s.role, roleName: s.roleName, title: s.title, outcome:'partial', text: `失败：${e.message}` };
       emit({ type: 'team_step', index: i, status: 'fail', note: e.message });
     }
   }
 
   // ---------- 3. 审核（最多返工 maxFix 次）
-  const summary = () => results.map((r) => `【第 ${r.id} 步 · ${r.roleName}：${r.title}】\n${clip(r.text, 2000)}`).join('\n\n');
+  const summary = () => results.map((r) => `【第 ${r.id} 步 · ${r.roleName}：${r.title}】\n${describe(r)}`).join('\n\n');
   if (llm) {
     for (let round = 0; round <= maxFix; round++) {
       emit({ type: 'state', value: 'processing' });
@@ -142,29 +154,37 @@ export async function runTeam({ adapter, model, history = [], userText, images =
       } catch (e) {
         if (e.name === 'AbortError') throw e;
       }
-      if (!review) { emit({ type: 'team_review', pass: true, issues: [], skipped: true }); break; }
-      const issues = (review.issues ?? []).map(String).filter(Boolean);
-      const pass = review.pass !== false || !issues.length;
+      if (!review) { emit({ type: 'team_review', pass: false, issues: [], skipped: true }); break; }
+      const issues = Array.isArray(review.issues)?review.issues.map(String).filter(Boolean).slice(0,8):[];
+      const pass = review.pass === true && !issues.length;
+      auditStatus=pass?'passed':'failed';
+      concerns=issues;
+      if(!pass && !issues.length) issues.push('审核未明确通过，待核对');
       emit({ type: 'team_review', pass, issues, final: pass || round === maxFix });
       if (pass || round === maxFix) break;
       const idx = Math.min(steps.length, Math.max(1, Number(review.fix_step) || steps.length)) - 1;
       emit({ type: 'team_step', index: idx, status: 'redo', note: issues.join('；') });
       try {
         results[idx] = await doStep(steps[idx], idx, `审核员指出的问题（这次要改好）：\n${issues.map((x) => `- ${x}`).join('\n')}\n`);
-        emit({ type: 'team_step', index: idx, status: 'done', note: results[idx].text });
+        emit({ type: 'team_step', index: idx, status: results[idx].outcome==='partial'?'fail':'done', note: results[idx].text });
       } catch (e) {
         if (e.name === 'AbortError') throw e;
+        results[idx].outcome='partial';
         emit({ type: 'team_step', index: idx, status: 'fail', note: e.message });
       }
     }
   } else {
-    emit({ type: 'team_review', pass: true, issues: [], skipped: true });
+    emit({ type: 'team_review', pass: false, issues: [], skipped: true });
   }
 
   // ---------- 4. 汇总
   emit({ type: 'state', value: 'listening' });
   let text = '';
-  if (llm) {
+  const gaps=results.filter(r=>r.outcome==='partial');
+  const warnings=[...gaps.map(r=>'未完成：'+r.title),...concerns];
+  if(auditStatus==='skipped') warnings.push('未取得独立审核结果');
+  const review={outcome:gaps.length||auditStatus==='failed'?'partial':warnings.length?'needs_review':'not_checked',warnings};
+  if (llm && !warnings.length) {
     let streamed = '';
     try {
       const r = await adapter.stream({
@@ -180,11 +200,13 @@ export async function runTeam({ adapter, model, history = [], userText, images =
     }
   }
   if (!text) {
-    text = `团队完成了 ${steps.length} 步：\n\n${results.map((r) => `**${r.id}. ${r.roleName} · ${r.title}**\n${r.text}`).join('\n\n')}`;
+    const status=review.outcome==='partial'?'团队有未完成项，共':'团队完成了';
+    text = `${status} ${steps.length} 步。${warnings.join('；')}\n\n${results.map((r) => `**${r.id}. ${r.roleName} · ${r.title}**\n${r.text}`).join('\n\n')}`;
     emit({ type: 'text', delta: text });
   }
   emit({ type: 'state', value: 'done' });
-  return { text, toolCalls, steps: steps.length, team: results };
+  emit({type:'task_review',review});
+  return { text, toolCalls, steps: steps.length, team: results, review };
 }
 
 

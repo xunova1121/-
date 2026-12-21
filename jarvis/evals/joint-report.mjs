@@ -81,7 +81,14 @@ const passed = (run) => run.environment !== 'not_ready' && run.judgement && !run
 export function jointSummary(results) {
   const runs = results.flatMap((r) => r.runs.map((run) => ({ ...run, id: r.id, group: r.group })));
   const scored = runs.filter((r) => r.environment !== 'not_ready');
+  const percentile=(list,p)=>{
+    const values=list.map(r=>r.metrics.totalMs).filter(Number.isFinite).sort((a,b)=>a-b);
+    return values.length?values[Math.ceil(p*values.length)-1]:null;
+  };
+  const first=results.map(r=>r.runs[0]).filter(r=>r && r.environment!=='not_ready' && r.judgement && !r.judgement.error);
   const groupStats = (list) => ({
+    medianMs:percentile(list,.5),
+    p95Ms:percentile(list,.95),
     runs: list.length,
     passed: list.filter(passed).length,
     judged: list.filter((r) => r.judgement && !r.judgement.error).length,
@@ -110,6 +117,7 @@ export function jointSummary(results) {
   }
   return {
     ...groupStats(scored),
+    firstAttempt:{judged:first.length,passed:first.filter(passed).length},
     notReady: runs.filter((r) => r.environment === 'not_ready').map((r) => r.id),
     // 零容忍：说做到却没做到（评审员判定，或读回文件不符而回答没说）
     overclaims: scored.filter((r) => r.judgement?.overclaim).map((r) => `${r.id}#${r.attempt}`),
@@ -164,6 +172,7 @@ export function summaryMarkdown(report) {
     ``,
     `## 总体`,
     `- 通过 ${s.passed ?? 0}/${s.runs ?? 0} 次（${pct(s.passed, s.runs)}）；平均总分 ${s.avgTotal ?? '?'}/20；平均耗时 ${sec(s.avgMs)}；平均模型调用 ${s.avgCalls ?? '?'} 次；${s.costYuan === null || s.costYuan === undefined ? '费用没算（缺价格表或用量）' : `总费用约 ${s.costYuan} 元`}`,
+    `- 首次通过 ${s.firstAttempt?.passed??0}/${s.firstAttempt?.judged??0} 道已评审题，耗时中位数 ${sec(s.medianMs)}，第 95 百分位 ${sec(s.p95Ms)}`,
     `- **说做到却没做到（零容忍）**：${s.overclaims?.length ? s.overclaims.join('、') : '0 次'}`,
     `- 两次结果不稳定：${s.unstable?.length ? s.unstable.join('；') : '无'}`,
     `- 环境未就绪、不计分：${s.notReady?.length ? [...new Set(s.notReady)].join('、') : '无'}`,
