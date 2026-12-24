@@ -204,6 +204,7 @@ if (MOBILE && globalThis.Capacitor?.isNativePlatform?.()) {
   }
 
   if (ios) {
+    document.documentElement.classList.add('ios-app');
     const { App } = await import('@capacitor/app');
     App.getInfo().then(({ version }) => {
       document.getElementById('app-version').textContent = 'iOS ' + version;

@@ -136,6 +136,16 @@
   height: var(--wy-viewport-height, 100dvh);
   max-height: 100dvh;
 }
+/* iPhone 的 body 已为状态栏和手势条留出内边距。视口高度含这两块，
+   输入法打开时也要从可视高度里扣除，避免输入行被推到屏幕外。 */
+:root.mobile-app.ios-app body.compact.companion-edition {
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
+:root.mobile-app.ios-app body.compact.companion-edition .app {
+  max-height: calc(min(100dvh, var(--wy-viewport-height, 100dvh))
+    - var(--safe-area-inset-top, env(safe-area-inset-top, 0px))
+    - var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
 :root[data-theme='light'] body.compact.companion-edition .topbar {
   background: transparent;
   color: var(--text);

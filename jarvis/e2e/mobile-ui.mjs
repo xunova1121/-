@@ -47,6 +47,28 @@ try{
   await page.goto(BASE);await page.waitForSelector('body.compact.companion-edition');
   await page.evaluate(()=>document.documentElement.classList.add('mobile-app'));
   await page.waitForFunction(()=>window.__jarvis&&document.querySelector('#app-splash')?.hidden!==false);await page.waitForTimeout(400);
+  check('iOS 顶部安全区不会把输入框推到屏幕或键盘下方',await page.evaluate(()=>{
+    const html=document.documentElement;
+    html.classList.add('ios-app');
+    html.style.setProperty('--safe-area-inset-top','47px');
+    html.style.setProperty('--safe-area-inset-bottom','34px');
+    const composerVisible=height=>{
+      window.__resizeKeyboard(height);
+      const rect=document.querySelector('.conversation-composer').getBoundingClientRect();
+      return rect.top>=47 && rect.height>0 && rect.bottom<=height-34+1;
+    };
+    try{
+      const normal=composerVisible(844);
+      document.querySelector('#prompt').focus();
+      return normal && composerVisible(500);
+    }finally{
+      document.querySelector('#prompt').blur();
+      html.classList.remove('ios-app');
+      html.style.removeProperty('--safe-area-inset-top');
+      html.style.removeProperty('--safe-area-inset-bottom');
+      window.__resizeKeyboard(844);
+    }
+  }));
   await page.waitForFunction(()=>window.__jarvis.skills.installed.length>0);
   check('对话首页没有提前创建未打开的技能卡和文件行', await page.locator('#skill-list > *, #skill-recommend > *, #file-list > *').count()===0);
   await page.fill('#prompt','/');
