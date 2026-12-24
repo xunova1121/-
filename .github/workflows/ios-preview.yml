@@ -1,0 +1,74 @@
+name: 未央 iOS 测试包
+on:
+  push:
+    branches: ['build/ios-1.0.519']
+    paths: ['.github/workflows/ios-preview.yml', 'jarvis/ios/**']
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jarvis
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: jarvis/package-lock.json
+      - name: 准备 Xcode 与前端依赖
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available | head -45
+          npm ci --no-fund --no-audit
+      - name: 测试移动端并同步 iOS 工程
+        run: |
+          npx vitest run tests/{iosMobile,serverClient,nativeFetchRedirect,saveNative,shareReturn}.test.js
+          npm run build:mobile
+          npx cap sync ios
+          test -s ios/App/App/public/index.html
+      - name: 编译 iPhone 真机架构
+        run: |
+          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir -p "$RUNNER_TEMP/package/Payload"
+          ditto "$RUNNER_TEMP/derived/Build/Products/Release-iphoneos/App.app" "$RUNNER_TEMP/package/Payload/App.app"
+          cd "$RUNNER_TEMP/package"
+          file Payload/App.app/App
+          lipo -verify_arch arm64 Payload/App.app/App
+          test "$(plutil -extract CFBundleShortVersionString raw Payload/App.app/Info.plist)" = 1.0.519
+          test "$(plutil -extract DTPlatformName raw Payload/App.app/Info.plist)" = iphoneos
+          test -s Payload/App.app/public/index.html
+          ditto -c -k --norsrc --keepParent Payload Weiyang-1.0.519-iOS-unsigned.ipa
+          unzip -tq *.ipa
+          shasum -a 256 *.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Weiyang-1.0.519-iOS-unsigned
+          path: ${{ runner.temp }}/package/*.ipa
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - name: 独立编译模拟器并实际启动
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; print(next(d["udid"] for devs in json.load(sys.stdin)["devices"].values() for d in devs if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$udid" || xcrun simctl bootstatus "$udid" -b
+          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$RUNNER_TEMP/derived" \
+            ONLY_ACTIVE_ARCH=YES build
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$RUNNER_TEMP/derived/Build/Products/Release-iphonesimulator/App.app"
+          xcrun simctl launch "$udid" com.xunova.jarvis -AppleLanguages '(zh-Hans)' -AppleLocale 'zh_CN'
+          sleep 18
+          xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/startup.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iPhone-preview
+          path: ${{ runner.temp }}/startup.png
+          retention-days: 2
