@@ -64,6 +64,7 @@ export function createNativeSaver({ Filesystem, Directory, Share, toast = () => 
     const data = await blobToBase64(blob);
     try {
       await withTimeout(Filesystem.writeFile({ path: `Jarvis/${name}`, data, directory: Directory.Documents, recursive: true }), timeoutMs, '保存到“文档”');
+      if (globalThis.Capacitor?.getPlatform?.() === 'ios') return `已保存到“文件”里的“我的 iPhone / 未央 / Jarvis / ${name}”`;
       return `已保存到手机“文档/Jarvis/${name}”（文件管理里能找到）；要用 WPS、微信打开，点“分享”`;
     } catch {
       /* 没有存储权限、同名文件属于旧版 App 等：用分享面板 */

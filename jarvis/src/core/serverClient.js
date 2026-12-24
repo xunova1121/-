@@ -213,11 +213,13 @@ export function createServerClient({ base, token = '', fetchImpl = (...a) => glo
   // 现在 10 分钟后、或网络恢复时重新试边收边显示；还不通会再次退回分批响应，不丢内容。
   let failedAt = 0;
   try { failedAt = Number(globalThis.localStorage?.getItem(streamKey)) || 0; } catch { /* 读不了就照常试 */ }
-  let streaming = !(failedAt > Date.now() - STREAM_RETRY_MS);
-  try { globalThis.addEventListener?.('online', () => { streaming = true; }); } catch { /* 没有窗口事件（服务器、测试）就只按时间 */ }
+  // iOS 原生 HTTP 一次性返回内容，不能等待长连接结束后再显示回复。
+  const batchOnly = globalThis.Capacitor?.getPlatform?.() === 'ios' && !canStreamTaskStart();
+  let streaming = !batchOnly && !(failedAt > Date.now() - STREAM_RETRY_MS);
+  try { globalThis.addEventListener?.('online', () => { streaming = !batchOnly; }); } catch { /* 没有窗口事件（服务器、测试）就只按时间 */ }
   return {
     get streaming() {
-      if (!streaming && Date.now() - failedAt >= STREAM_RETRY_MS) streaming = true;
+      if (!batchOnly && !streaming && Date.now() - failedAt >= STREAM_RETRY_MS) streaming = true;
       return streaming;
     },
     /** 边收边显示这次没收到东西：之后改用分批响应（返回 true 表示刚切换） */

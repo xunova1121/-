@@ -3,6 +3,16 @@
   "appName": "未央",
   "webDir": "dist-mobile",
   "backgroundColor": "#ffffff",
+  "ios": {
+    "contentInset": "never",
+    "includePlugins": [
+      "@capacitor/app",
+      "@capacitor/browser",
+      "@capacitor/filesystem",
+      "@capacitor/share",
+      "@capacitor-community/text-to-speech"
+    ]
+  },
   "android": {
     "allowMixedContent": true,
     "webContentsDebuggingEnabled": false

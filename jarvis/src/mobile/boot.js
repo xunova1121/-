@@ -18,20 +18,21 @@ import { topColor } from './topColor.js';
 
 if (MOBILE && globalThis.Capacitor?.isNativePlatform?.()) {
   const { CapacitorHttp, registerPlugin: register } = await import('@capacitor/core');
+  const ios = globalThis.Capacitor.getPlatform?.() === 'ios';
   let shareStorage = null;
   try { shareStorage = globalThis.localStorage; } catch { /* 无持久化时保留当前页面的互斥。 */ }
   const shareReturn = createShareReturnCoordinator({
     storage: shareStorage,
-    native: register('ShareReturn'),
+    native: ios ? null : register('ShareReturn'),
     context: () => globalThis.__jarvisGetShareContext?.(),
     foreground: () => globalThis.__jarvisForeground !== false
   });
   globalThis.__jarvisShareReturn = shareReturn;
   // 原生网络：大模型的流式回答边收边显示（NativeStream），其余一次性请求
-  const native = nativeRouter(nativeFetcher(CapacitorHttp), nativeStreamFetcher(register('NativeStream')));
+  const native = nativeRouter(nativeFetcher(CapacitorHttp), ios ? null : nativeStreamFetcher(register('NativeStream')));
   globalThis.__jarvisNativeFetch = native;
-  globalThis.fetch = wrapFetch(globalThis.fetch.bind(globalThis), native, location.origin);
-  try {
+  globalThis.fetch = wrapFetch(globalThis.fetch.bind(globalThis), native, ios ? location.href : location.origin);
+  if (!ios) try {
     const { registerPlugin } = await import('@capacitor/core');
     globalThis.__jarvisSpeech = registerPlugin('MobileSpeech');
     globalThis.__jarvisEdgeSpeech = registerPlugin('EdgeSpeech');
@@ -70,17 +71,19 @@ if (MOBILE && globalThis.Capacitor?.isNativePlatform?.()) {
       dispatchEvent(new CustomEvent('jarvis:foreground', { detail: { active: isActive } }));
       if (!isActive) globalThis.__jarvisTTS?.stop().catch(() => {});
     });
+    if (!ios) {
     // 返回键 / 侧滑返回：逐层返回，首页二次确认才退到后台（规则见 backNavigation.js）
     const { createBackNavigation } = await import('./backNavigation.js');
     const { toast } = await import('../app/env.js');
     const handleBack = createBackNavigation({ minimize: () => App.minimizeApp(), toast });
     globalThis.__jarvisBack = handleBack;
     App.addListener('backButton', () => { handleBack(); });
+    }
   } catch {
     /* 没有 App 插件 */
   }
   // 状态栏 / 手势条的图标颜色跟随明暗：浅色界面用深色图标，深色界面用浅色图标
-  try {
+  if (!ios) try {
     const { registerPlugin } = await import('@capacitor/core');
     const WindowColor = registerPlugin('WindowColor');
     let pending = 0,
@@ -129,7 +132,7 @@ if (MOBILE && globalThis.Capacitor?.isNativePlatform?.()) {
   globalThis.__jarvisShareFile = async (blob, name) => createNativeSharer(await nativeFiles())(blob, name);
 
   // 自动更新：后台下载新版安装包，顶栏点“安装新版本”（见 appUpdate.js；界面在 main.js 里和电脑版共用）
-  try {
+  if (!ios) try {
     const [{ App }, { registerPlugin }, { createAppUpdater }] = await Promise.all([
       import('@capacitor/app'),
       import('@capacitor/core'),
@@ -158,7 +161,7 @@ if (MOBILE && globalThis.Capacitor?.isNativePlatform?.()) {
   }
 
   // 上次闪退的原因（原生层记下的）：存起来，设置里显示，打开后也提示一下
-  try {
+  if (!ios) try {
     const { registerPlugin } = await import('@capacitor/core');
     const crashLog = registerPlugin('CrashLog');
     globalThis.__jarvisRenderHealthPlugin = crashLog;
@@ -200,5 +203,13 @@ if (MOBILE && globalThis.Capacitor?.isNativePlatform?.()) {
     /* 旧版 App 没有这个插件 */
   }
 
+  if (ios) {
+    const { App } = await import('@capacitor/app');
+    App.getInfo().then(({ version }) => {
+      document.getElementById('app-version').textContent = 'iOS ' + version;
+      document.getElementById('btn-update-check').hidden = true;
+      document.getElementById('row-version').hidden = false;
+    }).catch(() => {});
+  }
   document.documentElement.classList.add('mobile-app');
 }
