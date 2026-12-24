@@ -32,16 +32,24 @@ jobs:
           npm run build:mobile
           npx cap sync ios
           test -s ios/App/App/public/index.html
-      - name: 编译 iPhone 真机架构
+      - name: 用系统 Git 解析 Swift 依赖
+        timeout-minutes: 4
         run: |
-          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
+          xcodebuild -resolvePackageDependencies -scmProvider system -project ios/App/App.xcodeproj -scheme App -derivedDataPath "$RUNNER_TEMP/derived"
+      - name: 编译 iPhone 真机架构
+        timeout-minutes: 7
+        run: |
+          xcodebuild -disableAutomaticPackageResolution -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/derived" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: 校验设备平台并封装 IPA
+        timeout-minutes: 2
+        run: |
           mkdir -p "$RUNNER_TEMP/package/Payload"
           ditto "$RUNNER_TEMP/derived/Build/Products/Release-iphoneos/App.app" "$RUNNER_TEMP/package/Payload/App.app"
           cd "$RUNNER_TEMP/package"
           file Payload/App.app/App
-          lipo -verify_arch arm64 Payload/App.app/App
+          lipo Payload/App.app/App -verify_arch arm64
           test "$(plutil -extract CFBundleShortVersionString raw Payload/App.app/Info.plist)" = 1.0.519
           test "$(plutil -extract DTPlatformName raw Payload/App.app/Info.plist)" = iphoneos
           test -s Payload/App.app/public/index.html
@@ -59,7 +67,7 @@ jobs:
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; print(next(d["udid"] for devs in json.load(sys.stdin)["devices"].values() for d in devs if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$udid" || xcrun simctl bootstatus "$udid" -b
-          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
+          xcodebuild -disableAutomaticPackageResolution -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$RUNNER_TEMP/derived" \
             ONLY_ACTIVE_ARCH=YES build
           xcrun simctl bootstatus "$udid" -b
